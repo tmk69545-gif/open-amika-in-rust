@@ -467,7 +467,6 @@ pub async fn run_setup_tts(
     accept_license: bool,
     from_dir: Option<&Path>,
 ) -> Result<(), String> {
-    let _ = assets_only;
     if !verify_only && !accept_license {
         return Err(
             "pass --accept-voice-license to confirm MekaHime personal-use license (or --verify)"
@@ -489,20 +488,24 @@ pub async fn run_setup_tts(
         .join("tts-engine")
         .join("Speakers")
         .join(VOICE_ID);
-    let v_stats = install_files(
-        InstallRequest {
-            what: "her voice",
-            entries: &voice_entries,
-            dest: &voice_dir,
-            revision: VOICE_REV,
-            verify_only,
-            force: false,
-            from_dir,
-            keep_rel: &[],
-        },
-        &mut ver,
-    )
-    .await?;
+    let mut bad_total = 0usize;
+    if !assets_only {
+        let v_stats = install_files(
+            InstallRequest {
+                what: "her voice",
+                entries: &voice_entries,
+                dest: &voice_dir,
+                revision: VOICE_REV,
+                verify_only,
+                force: false,
+                from_dir,
+                keep_rel: &[],
+            },
+            &mut ver,
+        )
+        .await?;
+        bad_total += v_stats.bad.len();
+    }
 
     let avatar_dir = root.join("avatar").join("models").join(AVATAR_ID);
     let a_stats = install_files(
@@ -536,21 +539,21 @@ pub async fn run_setup_tts(
     )
     .await?;
 
-    if verify_only
-        && (!v_stats.bad.is_empty() || !a_stats.bad.is_empty() || !d_stats.bad.is_empty())
-    {
+    if verify_only && (bad_total > 0 || !a_stats.bad.is_empty() || !d_stats.bad.is_empty()) {
         return Err(format!(
             "missing/mismatch: voice={}, avatar={}, paper_doll={}",
-            v_stats.bad.len(),
+            bad_total,
             a_stats.bad.len(),
             d_stats.bad.len()
         ));
     }
 
-    let voice_msg = check_voice(&voice_dir)?;
+    if !assets_only {
+        let voice_msg = check_voice(&voice_dir)?;
+        println!("[setup] voice: {voice_msg}");
+    }
     let avatar_msg = check_avatar(&avatar_dir)?;
     let doll_msg = check_paper_doll(&doll_dir)?;
-    println!("[setup] voice: {voice_msg}");
     println!("[setup] avatar: {avatar_msg}");
     println!("[setup] paper doll: {doll_msg}");
     Ok(())

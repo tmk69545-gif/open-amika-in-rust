@@ -1,8 +1,10 @@
-﻿# OpenAmika — One-Step Pure-Rust Setup for Windows 10/11
-# Usage: powershell -ExecutionPolicy Bypass -File scripts\setup_windows_rust.ps1 [-Rebuild] [-NoLaunch]
+﻿# OpenAmika — All-in-One Windows 10/11 Pure-Rust Setup
+# Checks/installs Git, Rust, Edge WebView2, builds pure-Rust binaries (with transparent WebView2 Pet),
+# and launches the interactive Rust wizard (Live2D avatar, Ollama/Qwen download, free APIs & Colab voice).
 param(
     [switch]$Rebuild,
     [switch]$NoLaunch,
+    [switch]$NoWizard,
     [switch]$AcceptVoiceLicense
 )
 
@@ -16,54 +18,69 @@ $PetExe = Join-Path $TargetDir "release\openamika-pet.exe"
 $ScriptsExe = Join-Path $TargetDir "release\openamika-scripts.exe"
 
 Write-Host "=============================================================="
-Write-Host "  OpenAmika Pure-Rust Windows Setup (WebView2 Pet + Low-RAM)"
+Write-Host "  OpenAmika All-in-One Windows Setup (Pure Rust + WebView2 Pet)"
 Write-Host "  Folder: $Root"
 Write-Host "=============================================================="
 
-if ($Rebuild -or -not (Test-Path $AppExe) -or -not (Test-Path $PetExe)) {
-    if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-        Write-Error "Rust toolchain (cargo) not found. Install from https://rustup.rs and restart terminal."
-        exit 1
-    }
-    Write-Host "[1/4] Building pure-Rust release binaries (with WebView2 transparent pet)..."
-    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\app\Cargo.toml" --bin openamika
-    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\openamika-pet\Cargo.toml" --bin openamika-pet --features pet-webview
-    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\scripts-rs\Cargo.toml" --bin openamika-scripts
-} else {
-    Write-Host "[1/4] Pure-Rust binaries already built (pass -Rebuild to recompile)."
-}
-
-Write-Host "[2/4] Initializing settings.json, brain\.env, embedder, and Ollama auto-check..."
-& $AppExe --root $Root setup
-
-Write-Host "[3/4] Checking Live2D avatar model..."
-$Models = Get-ChildItem -Path (Join-Path $Root "avatar\models") -Filter "*.model3.json" -Recurse -ErrorAction SilentlyContinue
-if (-not $Models) {
-    if ($AcceptVoiceLicense) {
-        & $ScriptsExe setup-tts --root $Root --assets-only --accept-voice-license
-    } else {
-        $Ans = Read-Host "No Live2D avatar found (~90 MB). Accept MekaHime personal 18+ license & download? [Y/n]"
+function Ensure-CommandWinget($Cmd, $WingetId, $Label, $FallbackUrl) {
+    if (Get-Command $Cmd -ErrorAction SilentlyContinue) { return $true }
+    Write-Host "  Missing prerequisite: $Label"
+    $HasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
+    if ($HasWinget) {
+        $Ans = Read-Host "  Install $Label via winget automatically? [Y/n]"
         if ([string]::IsNullOrWhiteSpace($Ans) -or $Ans -match "^[Yy]") {
-            & $ScriptsExe setup-tts --root $Root --assets-only --accept-voice-license
+            winget install --id $WingetId -e --accept-source-agreements --accept-package-agreements
+            $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
+            if (Get-Command $Cmd -ErrorAction SilentlyContinue) { return $true }
         }
     }
-} else {
-    Write-Host "  Live2D model ready in avatar\models\."
+    Write-Error "$Label not found. Install from $FallbackUrl, restart terminal, and re-run Setup_OpenAmika.bat."
+    return $false
 }
 
-Write-Host "[4/4] Running pre-flight..."
-& $AppExe --root $Root --check
+Ensure-CommandWinget "git" "Git.Git" "Git for Windows" "https://git-scm.com/download/win" | Out-Null
+Ensure-CommandWinget "cargo" "Rustlang.Rustup" "Rust Toolchain (rustup)" "https://rustup.rs" | Out-Null
 
-Write-Host ""
-Write-Host "100% FREE API & VOICE LINKS:"
-Write-Host "  1. Groq Cloud (Fastest Free Brain & Vision) : https://console.groq.com/keys"
-Write-Host "  2. Google AI Studio (Gemini Multimodal)     : https://aistudio.google.com/apikey"
-Write-Host "  3. OpenRouter Free Models (:free)           : https://openrouter.ai/keys"
-Write-Host "  4. Ollama (100% Local Offline)              : https://ollama.com/download"
-Write-Host "  5. Free GPU Voice (Google Colab T4)         : https://colab.research.google.com"
-Write-Host ""
-Write-Host "Easy Run: double-click Start_OpenAmika.bat (or Start_OpenAmika_Pet.bat for transparent Desktop Pet)"
+# Optional ffmpeg for native webcam capture fallback
+if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    $AnsFf = Read-Host "Install optional ffmpeg via winget (for webcam fallback)? [y/N]"
+    if ($AnsFf -match "^[Yy]") {
+        winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+    }
+}
+
+if ($Rebuild -or -not (Test-Path $AppExe) -or -not (Test-Path $PetExe) -or -not (Test-Path $ScriptsExe)) {
+    Write-Host "[1/2] Building pure-Rust release binaries (with native WebView2 transparent pet)..."
+    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\app\Cargo.toml" --bin openamika
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  [tip] On Windows, Rust requires Microsoft C++ Build Tools (Desktop development with C++)."
+        Write-Host "        Install from: https://visualstudio.microsoft.com/visual-cpp-build-tools/"
+        exit $LASTEXITCODE
+    }
+    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\openamika-pet\Cargo.toml" --bin openamika-pet --features pet-webview
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo build --release --target-dir $TargetDir --manifest-path "$Root\rust\scripts-rs\Cargo.toml" --bin openamika-scripts
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+} else {
+    Write-Host "[1/2] Pure-Rust binaries already built (pass -Rebuild to recompile)."
+}
+
+Write-Host "[2/2] Running OpenAmika pure-Rust setup wizard..."
+if ($NoWizard) {
+    & $AppExe --root $Root setup
+    if ($AcceptVoiceLicense) {
+        & $ScriptsExe setup-tts --root $Root --assets-only --accept-voice-license
+    }
+    & $AppExe --root $Root --check
+} else {
+    $WizArgs = @("--root", $Root, "setup", "--wizard")
+    if ($AcceptVoiceLicense) { $WizArgs += "--accept-voice-license" }
+    & $AppExe @WizArgs
+}
 
 if (-not $NoLaunch) {
-    & $AppExe --root $Root --guide
+    $LaunchAns = Read-Host "Launch OpenAmika right now? [Y/n]"
+    if ([string]::IsNullOrWhiteSpace($LaunchAns) -or $LaunchAns -match "^[Yy]") {
+        & $AppExe --root $Root --guide
+    }
 }

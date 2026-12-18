@@ -66,41 +66,38 @@
 
 ---
 
-## Cross-Platform Setup & Run
+## One-File All-in-One Setup (Linux, macOS, Windows & Android)
 
-### Linux & macOS
+Every OS uses the same unified pure-Rust wizard (`openamika setup --wizard`), which **step by step**:
+1. Checks & installs required OS dependencies (`Rust`, `ffmpeg`, `WebKitGTK` / `WebView2` / `Xcode CLT` / `Termux` pkgs)
+2. Compiles low-RAM pure-Rust binaries (`~31 MiB RSS`)
+3. Downloads **Amika's Live2D model (~90 MB)** (with personal 18+ license confirmation)
+4. Installs **Ollama** (optional) and lets you pick & download a **Qwen model** (`qwen2.5:3b`, `qwen2.5:7b`, `qwen2.5:1.5b`, or `gemma3:27b`)
+5. Guides you step by step through **Free Cloud API keys** (`Groq`, `Gemini`, `OpenRouter`) & **Colab GPU Voice URL**, then runs pre-flight checks!
+
+### Linux, macOS & Android (Termux) — 1 Script (`./setup.sh`)
 ```bash
 git clone https://github.com/tmk69545-gif/open-amika-in-rust.git
 cd open-amika-in-rust
 chmod +x setup.sh run.sh
-./setup.sh        # Builds Rust binaries, sets low-RAM defaults, creates desktop shortcut & opens /guide
+./setup.sh
 ```
 **Easy Run Commands:**
-- `./run.sh` — Start OpenAmika (automatically opens `/guide` on first launch, `/use` afterwards)
-- `./run.sh --guide` — Open the Free First-Time Setup Guide (`/guide`) anytime
-- `./run.sh --pet` — Launch floating transparent Companion / Desktop Pet (`p` = Power, `m` = Mic, `c` = Camera)
-- `./run.sh --stop` (or `./stop_openamika.sh`) — Stop all services cleanly
-- **Desktop / Finder Click:** Launch via `OpenAmika.desktop` (Linux) or `OpenAmika.command` (macOS)
+- **Linux / macOS:** `./run.sh` (`/guide` on first launch) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop`
+- **Desktop / Finder Click:** `OpenAmika.desktop` (Linux) or `OpenAmika.command` (macOS)
+- **Android (Termux):** `./run_android.sh`, then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access!)
 
-### Windows (`10 / 11`)
+### Windows (`10 / 11`) — Double-Click `Setup_OpenAmika.bat`
 ```powershell
 git clone https://github.com/tmk69545-gif/open-amika-in-rust.git
 cd open-amika-in-rust
-powershell -ExecutionPolicy Bypass -File scripts\setup_windows_rust.ps1
+.\Setup_OpenAmika.bat
 ```
+*(Or in Git Bash you can run `./setup.sh` directly.)*
 **Easy Run:**
-- Double-click **`Start_OpenAmika.bat`** (opens `/guide` on first launch, `/use` afterwards)
-- Double-click **`Start_OpenAmika_Pet.bat`** (transparent frameless WebView2 Desktop Pet)
-- Double-click **`Stop_OpenAmika.bat`** (stops all services cleanly)
-
-### Android (`Termux` Local + Mobile Chrome)
-```bash
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git
-cd open-amika-in-rust
-bash scripts/setup_android_termux.sh
-./run_android.sh
-```
-Then open **`http://127.0.0.1:53000/guide`** in Chrome on your Android phone (`127.0.0.1` grants full Microphone & Camera permissions in Android Chrome!).
+- **`Start_OpenAmika.bat`** (opens `/guide` on first launch, `/use` afterwards)
+- **`Start_OpenAmika_Pet.bat`** (transparent frameless WebView2 Desktop Pet)
+- **`Stop_OpenAmika.bat`** (stops all services cleanly)
 
 > **Remote Android / Mobile Access (Running Server on PC/Mac):**
 > Run OpenAmika on your Windows/Linux/Mac computer and use [Tailscale Serve](Tailscale_Serve_OpenAmika.bat) (`https://...ts.net`) or set `OPENAMIKA_ALLOWED_HOSTS`, then open the HTTPS URL in Chrome on Android for full voice + webcam access anywhere.

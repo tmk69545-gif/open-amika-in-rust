@@ -3,18 +3,25 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use openamika_brain::memory::{atomic_write_json, now_iso_utc, read_json};
 use openamika_brain::providers::{
-    MIN_NUM_CTX, OLLAMA_DEFAULT_URL, OllamaConfig, OllamaModelRow, ROLES, ollama_base_url,
-    read_env_var,
+    MIN_NUM_CTX, OLLAMA_DEFAULT_URL, OllamaConfig, OllamaModelRow, ROLES, RoleManager,
+    ollama_base_url, read_env_var, save_env_key,
 };
-use openamika_scripts::pins::{ensure_env_file, ensure_settings};
+use openamika_brain::usage::UsageMeter;
+use openamika_scripts::assets::run_setup_tts;
+use openamika_scripts::pins::{ensure_env_file, ensure_settings, valid_http_url};
 use reqwest::Client;
 use serde_json::{Value, json};
+
+use crate::preflight::{read_mem_info_mb, run_preflight};
 
 #[derive(Debug, Clone)]
 pub struct SetupSummary {
@@ -302,6 +309,488 @@ pub async fn ensure_first_run_bootstrap(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn has_live2d_model(root: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(root.join("avatar").join("models")) else {
+        return false;
+    };
+    for ent in entries.flatten() {
+        let p = ent.path();
+        if p.is_dir()
+            && let Ok(sub) = fs::read_dir(p)
+            && sub
+                .flatten()
+                .any(|f| f.file_name().to_string_lossy().ends_with(".model3.json"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn prompt_line(label: &str) -> String {
+    print!("{label}");
+    let _ = io::stdout().flush();
+    let mut line = String::new();
+    let _ = io::stdin().lock().read_line(&mut line);
+    line.trim().to_string()
+}
+
+fn prompt_yes_no(label: &str, default_yes: bool) -> bool {
+    let ans = prompt_line(label);
+    if ans.is_empty() {
+        return default_yes;
+    }
+    let ch = ans.chars().next().unwrap_or('n').to_ascii_lowercase();
+    if default_yes { ch != 'n' } else { ch == 'y' }
+}
+
+fn has_ollama_cli() -> bool {
+    Command::new("ollama")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+async fn ollama_reachable(client: &Client, base: &str) -> bool {
+    client
+        .get(format!("{base}/api/version"))
+        .timeout(Duration::from_secs(2))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success())
+}
+
+fn install_ollama_cli() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        if !Command::new("curl")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            eprintln!(
+                "  curl is required to install Ollama automatically: https://ollama.com/download"
+            );
+            return false;
+        }
+        println!("  Installing Ollama (https://ollama.com/install.sh)...");
+        Command::new("sh")
+            .args(["-c", "curl -fsSL https://ollama.com/install.sh | sh"])
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if Command::new("brew")
+            .arg("--version")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            println!("  Installing Ollama via Homebrew...");
+            if Command::new("brew")
+                .args(["install", "ollama"])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return true;
+            }
+        }
+        eprintln!("  Download Ollama for macOS from https://ollama.com/download");
+        false
+    }
+    #[cfg(target_os = "windows")]
+    {
+        println!("  Installing Ollama via winget...");
+        let ok = Command::new("winget")
+            .args([
+                "install",
+                "--id",
+                "Ollama.Ollama",
+                "-e",
+                "--accept-source-agreements",
+                "--accept-package-agreements",
+            ])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("  Download Ollama for Windows from https://ollama.com/download");
+        }
+        ok
+    }
+    #[cfg(target_os = "android")]
+    {
+        println!("  Attempting Termux Ollama install (`pkg install -y ollama`)...");
+        let ok = Command::new("pkg")
+            .args(["install", "-y", "ollama"])
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            println!(
+                "  Tip: On Android phones, Groq/Gemini free cloud APIs run fastest without high battery/RAM usage."
+            );
+        }
+        ok
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android"
+    )))]
+    {
+        eprintln!("  Download Ollama from https://ollama.com/download");
+        false
+    }
+}
+
+pub fn pick_preferred_compat_chat_model(models: &[String]) -> Option<String> {
+    let is_chat = |name: &str| {
+        let lower = name.to_ascii_lowercase();
+        !lower.contains("whisper") && !lower.contains("guard") && !lower.contains("orpheus")
+    };
+    let chat: Vec<&String> = models.iter().filter(|m| is_chat(m)).collect();
+    for needle in [
+        "gpt-oss-20b",
+        "gemini-2.5-flash",
+        "gpt-oss-120b",
+        "llama-3.3-70b",
+        "llama-3.1-8b",
+        "qwen",
+    ] {
+        if let Some(hit) = chat
+            .iter()
+            .find(|m| m.to_ascii_lowercase().contains(needle))
+        {
+            return Some((*hit).clone());
+        }
+    }
+    chat.first().map(|m| (*m).clone())
+}
+
+fn load_role_manager(root: &Path) -> Result<std::sync::Arc<RoleManager>, String> {
+    let pricing_path = root.join("config").join("pricing.json");
+    let pricing = if pricing_path.is_file() {
+        read_json::<Value>(&pricing_path).unwrap_or_else(|_| json!({"models": {}}))
+    } else {
+        json!({"models": {}})
+    };
+    let meter = UsageMeter::open(
+        root.join("memory_f").join("usage_ledger.json"),
+        pricing,
+        None,
+        None,
+    )?;
+    RoleManager::load(root, meter)
+}
+
+fn apply_compat_and_hybrid_roles(
+    root: &Path,
+    rm: &RoleManager,
+    models: &[String],
+    ollama_model: Option<&str>,
+) -> Result<String, String> {
+    let Some(surface_model) = pick_preferred_compat_chat_model(models) else {
+        return Err("No chat models returned by provider.".into());
+    };
+    let deep_model = models
+        .iter()
+        .find(|m| m.to_ascii_lowercase().contains("gpt-oss-120b"))
+        .or_else(|| {
+            models
+                .iter()
+                .find(|m| m.to_ascii_lowercase().contains("gemini-2.5-flash"))
+        })
+        .cloned()
+        .unwrap_or_else(|| surface_model.clone());
+
+    let _ = rm.rebuild_options();
+    let mut sel = BTreeMap::new();
+    let local_ok = ollama_model
+        .map(|m| format!("reflection:ollama:{m}"))
+        .filter(|k| rm.option_by_key("reflection", k).is_some());
+    sel.insert(
+        "surface".to_string(),
+        format!("surface:compat:{surface_model}"),
+    );
+    sel.insert("deep".to_string(), format!("deep:compat:{deep_model}"));
+    if let Some(local_refl) = local_ok
+        && let Some(m) = ollama_model
+        && rm
+            .option_by_key("memory_write", &format!("memory_write:ollama:{m}"))
+            .is_some()
+    {
+        sel.insert("reflection".to_string(), local_refl);
+        sel.insert(
+            "memory_write".to_string(),
+            format!("memory_write:ollama:{m}"),
+        );
+    } else {
+        sel.insert(
+            "reflection".to_string(),
+            format!("reflection:compat:{surface_model}"),
+        );
+        sel.insert(
+            "memory_write".to_string(),
+            format!("memory_write:compat:{surface_model}"),
+        );
+    }
+    rm.set_selections(sel)?;
+    let _ = root;
+    Ok(surface_model)
+}
+
+pub async fn run_setup_wizard(
+    root: &Path,
+    force_select: bool,
+    accept_license: bool,
+) -> Result<(), String> {
+    if !io::stdin().is_terminal() {
+        let sum = run_setup(root, force_select).await?;
+        println!("OpenAmika non-interactive setup complete:");
+        println!("  settings.json : {}", sum.settings_msg);
+        println!("  brain/.env    : {}", sum.env_msg);
+        println!("  embedder      : {}", sum.embed_msg);
+        println!("  ollama        : {}", sum.ollama_msg);
+        return Ok(());
+    }
+
+    println!("\n==============================================================");
+    println!("  OpenAmika Pure-Rust All-in-One Setup Wizard");
+    println!(
+        "  OS: {} ({}) | Folder: {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        root.display()
+    );
+    if let Some((total_mb, avail_mb)) = read_mem_info_mb() {
+        println!("  RAM: {avail_mb} MB available / {total_mb} MB total");
+    }
+    println!("==============================================================");
+
+    println!("\n[Step 1/5] Initializing low-RAM base configs & memory embedder...");
+    let sum = run_setup(root, force_select).await?;
+    println!("  settings.json : {}", sum.settings_msg);
+    println!("  brain/.env    : {}", sum.env_msg);
+    println!("  embedder      : {}", sum.embed_msg);
+    println!("  ollama        : {}", sum.ollama_msg);
+
+    println!("\n[Step 2/5] Live2D Avatar Model (~90 MB, MekaHime personal hobby license 18+)");
+    if has_live2d_model(root) {
+        println!("  OK: Live2D avatar already installed in avatar/models/.");
+    } else if accept_license
+        || prompt_yes_no(
+            "  Accept MekaHime personal 18+ license and download Live2D avatar now? [Y/n]: ",
+            true,
+        )
+    {
+        if let Err(err) = run_setup_tts(root, false, true, true, None).await {
+            eprintln!("  [warn] Live2D avatar download failed: {err}");
+        }
+    } else {
+        println!("  Skipped Live2D download (re-run setup anytime).");
+    }
+
+    println!("\n[Step 3/5] Local Offline LLM (Ollama + Qwen Model)");
+    println!("  Runs 100% offline with zero API keys.");
+    let client = Client::builder()
+        .timeout(Duration::from_secs(4))
+        .build()
+        .unwrap_or_default();
+    let ollama_base = ollama_base_url(None).unwrap_or_else(|_| OLLAMA_DEFAULT_URL.to_string());
+    let mut have_ollama = has_ollama_cli() || ollama_reachable(&client, &ollama_base).await;
+    if !have_ollama
+        && prompt_yes_no(
+            "  Ollama is not installed yet. Install Ollama now? [y/N]: ",
+            false,
+        )
+    {
+        have_ollama = install_ollama_cli() || has_ollama_cli();
+    }
+
+    let mut pulled_local_model: Option<String> = None;
+    if have_ollama {
+        if !ollama_reachable(&client, &ollama_base).await && has_ollama_cli() {
+            println!("  Starting Ollama service in background...");
+            let _ = Command::new("ollama")
+                .arg("serve")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            for _ in 0..16 {
+                if ollama_reachable(&client, &ollama_base).await {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        if ollama_reachable(&client, &ollama_base).await {
+            let cfg = openamika_brain::providers::load_ollama_config(root);
+            if !cfg.models.is_empty() {
+                let names: Vec<String> = cfg.models.iter().map(|m| m.name.clone()).collect();
+                println!("  Already pulled in Ollama: {}", names.join(", "));
+                pulled_local_model = names.first().cloned();
+            }
+            println!("  Choose a local model to download (via `ollama pull`):");
+            println!("    [1] qwen2.5:3b   (~1.9 GB — recommended for 4-8 GB RAM / CPU laptops)");
+            println!("    [2] qwen2.5:7b   (~4.7 GB — better Hindi/English/JP on 8-16 GB RAM)");
+            println!("    [3] qwen2.5:1.5b (~1.0 GB — ultra-lightweight 4 GB RAM)");
+            println!("    [4] gemma3:27b   (~17 GB  — full quality for 32 GB VRAM GPU)");
+            println!("    [5] Enter a custom Ollama model tag (e.g. qwen3:8b)");
+            println!("    [0] Skip downloading another model");
+            let choice = prompt_line("  Select option [0-5] (Enter = skip/keep): ");
+            let model_to_pull = match choice.as_str() {
+                "1" => Some("qwen2.5:3b".to_string()),
+                "2" => Some("qwen2.5:7b".to_string()),
+                "3" => Some("qwen2.5:1.5b".to_string()),
+                "4" => Some("gemma3:27b".to_string()),
+                "5" => {
+                    let custom = prompt_line("  Enter Ollama model tag: ");
+                    (!custom.is_empty()).then_some(custom)
+                }
+                _ => None,
+            };
+            if let Some(m) = model_to_pull {
+                println!("  Downloading `{m}` (`ollama pull {m}`)...");
+                let ok = Command::new("ollama")
+                    .args(["pull", &m])
+                    .status()
+                    .is_ok_and(|s| s.success());
+                if ok {
+                    pulled_local_model = Some(m);
+                    let msg = detect_and_configure_ollama(root, true).await?;
+                    println!("  OK: {msg}");
+                } else {
+                    eprintln!("  [warn] `ollama pull {m}` failed.");
+                }
+            }
+        } else {
+            println!(
+                "  [note] Ollama daemon is not responding at {ollama_base}. Start `ollama serve` later or use a Free Cloud API below."
+            );
+        }
+    } else {
+        println!("  Skipping local Ollama (free cloud APIs below work on 0 local GPU/4 GB RAM!).");
+    }
+
+    println!("\n[Step 4/5] Free API Keys & Voice (Step-by-Step)");
+    println!("  Free API links (pick any 1 for instant replies without local GPU):");
+    println!(
+        "    [1] Groq Cloud (Fastest Free Brain + Mic Whisper + Vision): https://console.groq.com/keys"
+    );
+    println!(
+        "    [2] Google AI Studio / Gemini (Free Multimodal)           : https://aistudio.google.com/apikey"
+    );
+    println!(
+        "    [3] OpenRouter Free Tier (:free models, $0 credit)        : https://openrouter.ai/keys"
+    );
+    println!("    [4] Skip / Keep existing API configuration");
+    let api_choice = prompt_line("  Select API provider to configure [1-4] (Enter = skip): ");
+    match api_choice.as_str() {
+        "1" | "2" => {
+            let (label, url) = if api_choice == "1" {
+                ("Groq Cloud (gsk_...)", "https://api.groq.com/openai/v1")
+            } else {
+                (
+                    "Google AI Studio Gemini (AIza...)",
+                    "https://generativelanguage.googleapis.com/v1beta/openai",
+                )
+            };
+            let key = prompt_line(&format!("  Paste {label} API key (Enter to cancel): "));
+            if !key.is_empty() {
+                match load_role_manager(root) {
+                    Ok(rm) => match rm.discover_compat(&client, Some(url), Some(&key)).await {
+                        Ok(status) => {
+                            let names: Vec<String> = status
+                                .get("models")
+                                .and_then(Value::as_array)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|m| {
+                                    m.get("name").and_then(Value::as_str).map(str::to_string)
+                                })
+                                .collect();
+                            match apply_compat_and_hybrid_roles(
+                                root,
+                                &rm,
+                                &names,
+                                pulled_local_model.as_deref(),
+                            ) {
+                                Ok(active) => println!(
+                                    "  OK: Connected {label} ({} models), active surface model: {active}",
+                                    names.len()
+                                ),
+                                Err(err) => {
+                                    eprintln!("  [warn] Connected but role update failed: {err}")
+                                }
+                            }
+                        }
+                        Err(err) => eprintln!("  [warn] Provider verification failed: {err}"),
+                    },
+                    Err(err) => eprintln!("  [warn] Could not load roles config: {err}"),
+                }
+            }
+        }
+        "3" => {
+            let key = prompt_line("  Paste OpenRouter key (sk-or-v1-...): ");
+            if !key.is_empty() {
+                save_env_key(&root.join("brain").join(".env"), "OPENROUTER_API_KEY", &key)?;
+                println!("  OK: Saved OPENROUTER_API_KEY to brain/.env.");
+            }
+        }
+        _ => println!("  Keeping existing API settings."),
+    }
+
+    println!("\n  Optional Free GPU Voice (Google Colab T4 GPU — MekaHime_Amika voice):");
+    println!(
+        "    1. Open https://colab.research.google.com and upload scripts/OpenAmika_Free_GPU_Voice.ipynb"
+    );
+    println!(
+        "    2. Select Runtime -> T4 GPU -> Run all -> copy the `https://...trycloudflare.com` URL"
+    );
+    let tts_in = prompt_line("  Paste Colab TTS URL (or press Enter to skip / use text+Live2D): ");
+    if !tts_in.is_empty() {
+        if valid_http_url(&tts_in) {
+            let sp = root.join("settings.json");
+            if let Ok(mut sdoc) = read_json::<Value>(&sp)
+                && let Some(obj) = sdoc.as_object_mut()
+            {
+                obj.insert("tts_url".into(), json!(tts_in));
+                if let Some(tts) = obj
+                    .get_mut("services")
+                    .and_then(|s| s.get_mut("tts"))
+                    .and_then(Value::as_object_mut)
+                {
+                    tts.insert("enabled".into(), json!(false));
+                }
+                atomic_write_json(&sp, &sdoc)?;
+                println!("  OK: Saved remote tts_url to settings.json.");
+            }
+        } else {
+            eprintln!("  [warn] Ignored invalid URL (expected http:// or https://).");
+        }
+    }
+
+    println!("\n[Step 5/5] Running final pre-flight verification...");
+    let report = run_preflight(root, true).await;
+    report.print_plain();
+    let _ = report.save(root);
+    println!("\nSetup complete! Start OpenAmika anytime with:");
+    #[cfg(target_os = "windows")]
+    println!("  Double-click Start_OpenAmika.bat  (or Start_OpenAmika_Pet.bat for Desktop Pet)");
+    #[cfg(target_os = "android")]
+    println!("  ./run_android.sh  -> then open http://127.0.0.1:53000/guide in Android Chrome");
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
+    println!("  ./run.sh          (or `./run.sh --pet` for transparent Desktop Pet)");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,5 +833,26 @@ mod tests {
         )
         .unwrap();
         assert!(!is_first_launch_guide(dir.path()));
+    }
+
+    #[test]
+    fn live2d_detection_and_preferred_model_pick_work() {
+        let dir = tempdir().unwrap();
+        assert!(!has_live2d_model(dir.path()));
+        let amika = dir.path().join("avatar").join("models").join("Amika");
+        fs::create_dir_all(&amika).unwrap();
+        fs::write(amika.join("Amika.model3.json"), "{}").unwrap();
+        assert!(has_live2d_model(dir.path()));
+
+        let models = vec![
+            "whisper-large-v3-turbo".to_string(),
+            "canopylabs/orpheus-v1-english".to_string(),
+            "openai/gpt-oss-120b".to_string(),
+            "openai/gpt-oss-20b".to_string(),
+        ];
+        assert_eq!(
+            pick_preferred_compat_chat_model(&models).as_deref(),
+            Some("openai/gpt-oss-20b")
+        );
     }
 }

@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use openamika_app::diagnose::run_diagnose;
 use openamika_app::orchestrator::{LaunchOptions, launch_stack, wipe_memory};
 use openamika_app::preflight::run_preflight;
-use openamika_app::setup::run_setup;
+use openamika_app::setup::{run_setup, run_setup_wizard};
 use openamika_app::stop::{check_is_running, stop_stack};
 
 #[derive(Parser, Debug)]
@@ -65,10 +65,19 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Cmd {
-    #[command(about = "Configure low-RAM CPU settings, local embedder, and Ollama model selection")]
+    #[command(
+        about = "Configure settings, download Ollama/Qwen/Live2D assets, and setup free APIs"
+    )]
     Setup {
         #[arg(long, help = "Force selecting an Ollama model cleanly for all 4 roles")]
         force: bool,
+        #[arg(long, help = "Run interactive step-by-step setup wizard")]
+        wizard: bool,
+        #[arg(
+            long,
+            help = "Auto-accept MekaHime personal 18+ hobby license for Live2D assets"
+        )]
+        accept_voice_license: bool,
     },
     #[command(about = "Start all in-process services and open the UI (default)")]
     Launch {
@@ -175,7 +184,21 @@ async fn run(cli: Cli) -> ExitCode {
         };
     }
 
-    if let Some(Cmd::Setup { force }) = cli.cmd {
+    if let Some(Cmd::Setup {
+        force,
+        wizard,
+        accept_voice_license,
+    }) = cli.cmd
+    {
+        if wizard {
+            return match run_setup_wizard(&root, force || cli.force, accept_voice_license).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("Setup failed: {err}");
+                    ExitCode::from(1)
+                }
+            };
+        }
         return match run_setup(&root, force || cli.force).await {
             Ok(sum) => {
                 println!("OpenAmika setup ({})", root.display());

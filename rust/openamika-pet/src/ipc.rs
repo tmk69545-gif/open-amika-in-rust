@@ -182,7 +182,54 @@ mod imp {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            f(path)
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            use std::sync::{Mutex, OnceLock};
+
+            struct RemoveLinkOnDrop(PathBuf);
+            impl Drop for RemoveLinkOnDrop {
+                fn drop(&mut self) {
+                    let _ = fs::remove_file(&self.0);
+                }
+            }
+            struct ResetDirOnDrop(PathBuf);
+            impl Drop for ResetDirOnDrop {
+                fn drop(&mut self) {
+                    let _ = std::env::set_current_dir(&self.0);
+                }
+            }
+
+            static SEQ: AtomicUsize = AtomicUsize::new(0);
+            static CWD_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+            let parent = path.parent().unwrap_or_else(|| Path::new("/"));
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("pet.sock");
+            let tmp_root = Path::new("/tmp");
+            if tmp_root.is_dir() {
+                let link = tmp_root.join(format!(
+                    ".oam-{}-{}",
+                    std::process::id(),
+                    SEQ.fetch_add(1, Ordering::Relaxed)
+                ));
+                let _ = fs::remove_file(&link);
+                if std::os::unix::fs::symlink(parent, &link).is_ok() {
+                    let _guard = RemoveLinkOnDrop(link.clone());
+                    let short_path = link.join(name);
+                    if short_path.as_os_str().as_encoded_bytes().len() <= SUN_PATH_MAX {
+                        return f(&short_path);
+                    }
+                }
+            }
+            let _lock = CWD_LOCK
+                .get_or_init(|| Mutex::new(()))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let prev = std::env::current_dir()?;
+            let _reset = ResetDirOnDrop(prev);
+            std::env::set_current_dir(parent)?;
+            f(Path::new(name))
         }
     }
 
@@ -608,14 +655,28 @@ mod tests {
         assert!(name.starts_with("openamika-pet-"));
         assert_eq!(name.len(), "openamika-pet-".len() + 16);
 
-        assert_eq!(
-            ipc_folder(Path::new("/app"), Some("/run/user/1000")),
-            PathBuf::from("/run/user/1000/openamika")
-        );
-        assert_eq!(
-            ipc_folder(Path::new("/app"), Some("relative")),
-            PathBuf::from("/app/logs/pet-window/ipc")
-        );
+        #[cfg(unix)]
+        {
+            assert_eq!(
+                ipc_folder(Path::new("/app"), Some("/run/user/1000")),
+                PathBuf::from("/run/user/1000/openamika")
+            );
+            assert_eq!(
+                ipc_folder(Path::new("/app"), Some("relative")),
+                PathBuf::from("/app/logs/pet-window/ipc")
+            );
+        }
+        #[cfg(windows)]
+        {
+            assert_eq!(
+                ipc_folder(Path::new(r"C:\app"), Some(r"C:\run\user\1000")),
+                PathBuf::from(r"C:\run\user\1000\openamika")
+            );
+            assert_eq!(
+                ipc_folder(Path::new(r"C:\app"), Some("relative")),
+                PathBuf::from(r"C:\app\logs\pet-window\ipc")
+            );
+        }
     }
 
     #[test]
