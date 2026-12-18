@@ -117,20 +117,32 @@ git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amik
      ```bash
      pkg update -y && apt full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y openssl git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
      ```
-   - **Option B — Force Pre-Compiled Only (`--prebuilt`):**
+   - **Option B — Full Pre-Compiled 1-Command Setup (`--prebuilt --auto`, zero Rust/Clang compile):**
      ```bash
-     bash setup.sh --prebuilt --auto
+     pkg update -y && apt full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y openssl git curl tar tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --prebuilt --auto
      ```
-   - **Option C — Compile Directly on Phone (`--source`):**
+     *(Already cloned? Just run inside the folder: `bash setup.sh --prebuilt --auto` — downloads `openamika-android-aarch64.tar.gz`, verifies `SHA256SUMS.txt`, sets up `ollama` + `qwen2.5` + Live2D.)*
+   - **Option C — Full Compile-on-Phone 1-Command Setup (`--source --auto`, `cargo build --release`):**
      ```bash
-     bash setup.sh --source --auto
+     pkg update -y && apt full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y openssl git rust clang cmake make pkg-config tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --source --auto
      ```
    *(Running `bash setup.sh` without `--auto` also asks interactively `[1] Pre-compiled` vs `[2] Compile on phone`.)*
 - **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + `termux-wake-lock`), then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
 
-### Desktop Pre-Compiled Option (Linux / macOS / Windows)
-- **Linux x86_64 / macOS Apple Silicon (`arm64`):** pass `--prebuilt --auto` (`./setup.sh --prebuilt --auto`) to skip installing Rust & build headers.
-- **Windows x86_64:** pass `-Prebuilt -Auto` (`.\Setup_OpenAmika.bat -Prebuilt -Auto`) to skip Visual Studio C++ Build Tools & Rustup.
+### Desktop Pre-Compiled 1-Command Setup (No Compiler / No Visual Studio Required)
+- **Linux (`x86_64`, includes WebKitGTK Pet):**
+  ```bash
+  sudo apt update && sudo apt install -y git curl tar libwebkit2gtk-4.1-0 libgtk-3-0 ffmpeg
+  git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --prebuilt --auto
+  ```
+- **macOS (Apple Silicon `arm64`, includes WKWebView Pet):**
+  ```bash
+  git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --prebuilt --auto
+  ```
+- **Windows 10 / 11 (`x86_64`, PowerShell, includes WebView2 Pet — no Rustup/MSVC needed):**
+  ```powershell
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") }; git clone https://github.com/tmk69545-gif/open-amika-in-rust.git; cd open-amika-in-rust; .\Setup_OpenAmika.bat -Prebuilt -Auto
+  ```
 
 ### Update an Existing Installation
 - **Pre-compiled (Android / Desktop):** `git pull && ./setup.sh --prebuilt` *(Windows: `git pull && .\Setup_OpenAmika.bat -Prebuilt`)*
