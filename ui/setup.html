@@ -137,9 +137,10 @@
         Upload <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (turn on <i>Accelerator → GPU T4 x2</i> + <i>Internet → On</i> for 30 hrs/week free) or Colab, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below. Whenever reachable, she speaks in her real voice!
       </p>
       <div class="form-row">
-        <div class="field" style="flex:3"><label>Kaggle / Colab Authentic Amika TTS URL</label>
-          <input type="text" id="ttsUrlInput" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
+        <div class="field" style="flex:3"><label>Local or Kaggle / Colab Authentic Amika TTS URL</label>
+          <input type="text" id="ttsUrlInput" placeholder="http://127.0.0.1:8002 or https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
         <button type="button" class="btn small primary" id="ttsUrlSaveBtn">Save &amp; Test Amika GPU</button>
+        <button type="button" class="btn small" id="localTtsBtn" hidden>Start Local MekaHime_Amika (:8002)</button>
         <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
         <span class="card-hint" id="ttsUrlSaveStatus">checking…</span>
       </div>

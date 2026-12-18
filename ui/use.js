@@ -718,7 +718,7 @@
   // current turn's id; audio tagged for another turn is dropped (classic-console guard)
   let ttsTurnBase = "";
   let browserTtsEnabled = false, browserVoiceEpoch = 0, serverTtsTurnSeen = "", browserSpeechUnlocked = false;
-  let lastTurnFallbackLine = "", lastTurnFallbackTone = null, voiceTonePreset = "amika";
+  let lastTurnFallbackLine = "", lastTurnFallbackTone = null, voiceTonePreset = "amika", serverVoiceConfigured = false;
   let cachedSpeechVoices = ("speechSynthesis" in window) ? (window.speechSynthesis.getVoices() || []) : [];
   if ("speechSynthesis" in window && typeof window.speechSynthesis.addEventListener === "function") {
     window.speechSynthesis.addEventListener("voiceschanged", () => {
@@ -768,8 +768,8 @@
     const epoch = browserVoiceEpoch;
     const picked = pickBrowserVoice(cleaned);
     const params = (window.OA && window.OA.voiceTuner)
-      ? window.OA.voiceTuner.browserParams(tone, voiceTonePreset)
-      : { pitch: 1.28, rate: 1.08 };
+      ? window.OA.voiceTuner.browserParams(tone, voiceTonePreset, picked.voice)
+      : { pitch: 1.12, rate: 1.06 };
     const u = new SpeechSynthesisUtterance(cleaned);
     u.lang = picked.lang;
     if (picked.voice) u.voice = picked.voice;
@@ -1522,7 +1522,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         emote.deepExpected = msg.mode === "say+think" || msg.mode === "think";   // the deep layer is up next
         if (msg.surface_tts_done) {
           surfaceClosed();                             // nothing more to play for the surface (maybe nothing at all)
-          if (line && !serverTtsTurnSeen) speakBrowserVoice(line, msg.tone || null, false);
+          if (line && !serverTtsTurnSeen && !serverVoiceConfigured) speakBrowserVoice(line, msg.tone || null, false);
         } else refreshEmote();                         // the last surface chunk is still coming: it will carry surface_last
         break;
       }
@@ -1534,7 +1534,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           chatAdd("her", "Amika", spoken, msg.thought ? "心想 · " + msg.thought : null);
           lastTurnFallbackLine = spoken;
         }
-        if (spoken && msg.deep_tts_done !== false && !serverTtsTurnSeen && emote.queuedOther === 0 && !emote.playingKind) {
+        if (spoken && msg.deep_tts_done !== false && !serverTtsTurnSeen && !serverVoiceConfigured && emote.queuedOther === 0 && !emote.playingKind) {
           speakBrowserVoice(spoken, null, true);
         }
         emote.deepExpected = false;                    // the deep has answered: her thinking is over, whatever the audio does
@@ -1596,6 +1596,9 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         avatar.flush();
         resetEmote();
         $("hudSay").textContent = "";
+        break;
+      case "tts_status":
+        refreshVoiceModeState();
         break;
       case "tts_error":
         if (msg.surface_last) surfaceClosed();         // the surface's final sentence failed: nothing left to wait for
@@ -1861,6 +1864,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
       getJSON("/api/guide/status").catch(() => ({ browser_tts: false })),
     ]);
     browserTtsEnabled = !!g.browser_tts;
+    serverVoiceConfigured = !!(p.remote_ok || g.openrouter_tts_ready || (g.local_tts_enabled && g.tts_url));
     voiceTonePreset = g.voice_tone_preset || p.voice_tone_preset || "amika";
     if (avatar && typeof avatar.setVoiceTonePreset === "function") avatar.setVoiceTonePreset(voiceTonePreset);
     if ($("browserTtsToggle")) $("browserTtsToggle").checked = browserTtsEnabled;

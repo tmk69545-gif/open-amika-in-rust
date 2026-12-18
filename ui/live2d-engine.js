@@ -815,11 +815,17 @@
       if (epoch !== playEpoch) return void flushedMeanwhile();
       const src = wsAudioContext.createBufferSource();
       src.buffer = ab;
-      const detuneCents = applyVoiceToneChain(wsVoiceTonePreset, item.meta && item.meta.provider);
-      if (detuneCents && src.detune && typeof src.detune.value === "number") {
-        src.detune.value = detuneCents;
+      const provider = item.meta && item.meta.provider;
+      if (provider === "sio") {
+        // Authentic MekaHime_Amika audio plays bit-clean directly without EQ/resampling
+        src.connect(wsGainNode);
+      } else {
+        const detuneCents = applyVoiceToneChain(wsVoiceTonePreset, provider);
+        if (detuneCents && src.detune && typeof src.detune.value === "number") {
+          src.detune.value = detuneCents;
+        }
+        src.connect(wsHpFilter || wsGainNode);
       }
-      src.connect(wsHpFilter || wsGainNode);
       currentAudioSource = src;
       currentMeta = item.meta;
       _emotionAudioPlaying = true;

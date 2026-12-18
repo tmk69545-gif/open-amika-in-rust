@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -103,6 +103,7 @@ pub struct SpeechState {
     pub messengers_lock: AtomicBool,
     pub assume_tls: bool,
     pub pet_exe: Option<PathBuf>,
+    pub local_tts_child: Mutex<Option<std::process::Child>>,
 }
 
 pub type AppState = Arc<SpeechState>;
@@ -134,7 +135,7 @@ impl SpeechState {
             messengers_url: messengers_url.into().trim_end_matches('/').to_string(),
             vlm_url: vlm.clone(),
             tts_character_id: "MekaHime_Amika".into(),
-            tts_audio_format: "opus".into(),
+            tts_audio_format: "wav".into(),
             http,
             vad_factory: Arc::new(|| Box::new(AdaptiveEnergyVad::new())),
             asr,
@@ -148,6 +149,7 @@ impl SpeechState {
             messengers_lock: AtomicBool::new(false),
             assume_tls: false,
             pet_exe: None,
+            local_tts_child: Mutex::new(None),
         }))
     }
 
@@ -200,6 +202,74 @@ impl SpeechState {
         voice_tone_preset(&settings)
     }
 
+    pub fn stop_local_tts(&self) {
+        if let Ok(mut g) = self.local_tts_child.lock()
+            && let Some(mut ch) = g.take()
+        {
+            let _ = ch.kill();
+            let _ = ch.wait();
+        }
+    }
+
+    pub async fn ensure_local_tts_started(&self) -> Result<bool, String> {
+        // Already reachable or warming up on :8002 -> leave running
+        if let Ok(resp) = self
+            .http
+            .get("http://127.0.0.1:8002/ping")
+            .timeout(Duration::from_millis(350))
+            .send()
+            .await
+            && (resp.status() == StatusCode::OK || resp.status() == StatusCode::SERVICE_UNAVAILABLE)
+        {
+            return Ok(resp.status() == StatusCode::OK);
+        }
+        let settings = read_json_file_or_empty(&self.paths.root.join("settings.json"));
+        let Some((py_exe, engine_dir)) = detect_local_mekahime_tts(&self.paths.root, &settings)
+        else {
+            return Err("Local MekaHime_Amika engine not found on disk.".into());
+        };
+        let logs_dir = self.paths.root.join("logs");
+        let _ = std::fs::create_dir_all(&logs_dir);
+        let log_file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs_dir.join("tts.log"))
+            .map_err(|e| format!("Cannot open logs/tts.log: {e}"))?;
+        let err_file = log_file
+            .try_clone()
+            .map_err(|e| format!("Cannot clone log file: {e}"))?;
+        let mut cmd = std::process::Command::new(&py_exe);
+        cmd.args([
+            "main.py",
+            "--port",
+            "8002",
+            "--host",
+            "127.0.0.1",
+            "--character",
+            "MekaHime_Amika",
+            "--batch-size",
+            "1",
+            "--no-dropout-guard",
+        ])
+        .current_dir(&engine_dir)
+        .env("MPLBACKEND", "Agg")
+        .env("OMP_NUM_THREADS", "4")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::from(log_file))
+        .stderr(std::process::Stdio::from(err_file));
+        let child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to start local MekaHime_Amika: {e}"))?;
+        if let Ok(mut g) = self.local_tts_child.lock() {
+            if let Some(mut old) = g.take() {
+                let _ = old.kill();
+                let _ = old.wait();
+            }
+            *g = Some(child);
+        }
+        Ok(false)
+    }
+
     pub fn wipe_in_progress(&self) -> bool {
         self.wipe_lock.load(Ordering::SeqCst)
     }
@@ -213,6 +283,12 @@ impl SpeechState {
             inner.pet_exe = pet_exe;
         }
         state
+    }
+}
+
+impl Drop for SpeechState {
+    fn drop(&mut self) {
+        self.stop_local_tts();
     }
 }
 
@@ -512,6 +588,69 @@ fn validate_http_url_opt(raw: &str) -> Result<String, String> {
     Ok(trimmed)
 }
 
+fn check_mekahime_dir(engine_dir: &Path, explicit_py: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
+    let main_py = engine_dir.join("main.py");
+    let ckpt = engine_dir
+        .join("Speakers")
+        .join("MekaHime_Amika")
+        .join("MekaHime_Amika.ckpt");
+    if !main_py.is_file() || !ckpt.is_file() {
+        return None;
+    }
+    let candidates = [
+        explicit_py.map(PathBuf::from),
+        Some(engine_dir.join(".venv").join("bin").join("python")),
+        Some(engine_dir.join(".venv").join("Scripts").join("python.exe")),
+    ];
+    for py in candidates.into_iter().flatten() {
+        if py.is_file() {
+            return Some((py, engine_dir.to_path_buf()));
+        }
+    }
+    None
+}
+
+fn detect_local_mekahime_tts(root: &Path, settings: &Value) -> Option<(PathBuf, PathBuf)> {
+    if let Some(cmd0) = settings
+        .pointer("/services/tts/command/0")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let py = PathBuf::from(cmd0);
+        let py_abs = if py.is_absolute() { py } else { root.join(py) };
+        let cwd_opt = settings
+            .pointer("/services/tts/cwd")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .map(|c| {
+                let p = PathBuf::from(c);
+                if p.is_absolute() { p } else { root.join(p) }
+            });
+        if let Some(dir) = cwd_opt
+            && let Some(hit) = check_mekahime_dir(&dir, Some(&py_abs))
+        {
+            return Some(hit);
+        }
+    }
+    let local_vendor = root.join("vendor").join("tts-engine");
+    if let Some(hit) = check_mekahime_dir(&local_vendor, None) {
+        return Some(hit);
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let scratch_vendor = PathBuf::from(home)
+            .join(".gemini")
+            .join("antigravity")
+            .join("scratch")
+            .join("OpenAmika")
+            .join("vendor")
+            .join("tts-engine");
+        if let Some(hit) = check_mekahime_dir(&scratch_vendor, None) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
 async fn get_guide_status(State(st): State<AppState>) -> Json<Value> {
     let root = &st.paths.root;
     let settings = read_json_file_or_empty(&root.join("settings.json"));
@@ -544,6 +683,26 @@ async fn get_guide_status(State(st): State<AppState>) -> Json<Value> {
     let avatar_count = count_avatar_models(&st.paths.avatar_models_dir);
     let pet_installed = st.pet_exe.as_ref().is_some_and(|p| p.is_file())
         || openamika_pet::window::find_browser().is_some();
+    let local_tts_installed = detect_local_mekahime_tts(root, &settings).is_some();
+    let local_tts_enabled = settings
+        .pointer("/services/tts/enabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let local_tts_state = if !local_tts_installed {
+        "missing"
+    } else {
+        match st
+            .http
+            .get("http://127.0.0.1:8002/ping")
+            .timeout(Duration::from_millis(250))
+            .send()
+            .await
+        {
+            Ok(r) if r.status() == StatusCode::OK => "ready",
+            Ok(r) if r.status() == StatusCode::SERVICE_UNAVAILABLE => "loading",
+            _ => "stopped",
+        }
+    };
 
     Json(json!({
         "ok": true,
@@ -551,6 +710,9 @@ async fn get_guide_status(State(st): State<AppState>) -> Json<Value> {
         "guide_done": guide_done,
         "onboarded": onboarded,
         "tts_url": st.current_tts_url(),
+        "local_tts_installed": local_tts_installed,
+        "local_tts_enabled": local_tts_enabled,
+        "local_tts_state": local_tts_state,
         "browser_tts": browser_tts_enabled(&settings),
         "openrouter_tts": openrouter_tts_enabled(&settings),
         "openrouter_tts_model": openrouter_tts_model(&settings),
@@ -678,6 +840,76 @@ async fn post_guide_save(
         }
     }
 
+    let mut local_tts_started = false;
+    if let Some(local_on) = payload.get("local_tts").and_then(Value::as_bool) {
+        if local_on {
+            let Some((py_exe, engine_dir)) = detect_local_mekahime_tts(root, &settings) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"detail": "Local MekaHime_Amika weights/venv not found on disk."})),
+                )
+                    .into_response();
+            };
+            if !settings.get("services").is_some_and(Value::is_object)
+                && let Some(obj) = settings.as_object_mut()
+            {
+                obj.insert("services".into(), json!({}));
+            }
+            if let Some(services) = settings.get_mut("services").and_then(Value::as_object_mut) {
+                if !services.get("tts").is_some_and(Value::is_object) {
+                    services.insert("tts".into(), json!({}));
+                }
+                if let Some(tts_obj) = services.get_mut("tts").and_then(Value::as_object_mut) {
+                    tts_obj.insert("enabled".into(), json!(true));
+                    tts_obj.entry("command").or_insert_with(|| {
+                        json!([
+                            py_exe.to_string_lossy(),
+                            "main.py",
+                            "--port",
+                            "8002",
+                            "--host",
+                            "127.0.0.1",
+                            "--character",
+                            "MekaHime_Amika",
+                            "--batch-size",
+                            "1",
+                            "--no-dropout-guard"
+                        ])
+                    });
+                    tts_obj
+                        .entry("cwd")
+                        .or_insert_with(|| json!(engine_dir.to_string_lossy()));
+                    tts_obj
+                        .entry("health")
+                        .or_insert_with(|| json!("http://127.0.0.1:8002/ping"));
+                    tts_obj.entry("timeout_s").or_insert_with(|| json!(240));
+                }
+            }
+            if let Some(obj) = settings.as_object_mut() {
+                obj.insert("tts_url".into(), json!("http://127.0.0.1:8002"));
+            }
+            st.set_tts_url("http://127.0.0.1:8002");
+            settings_dirty = true;
+            if let Err(err) = st.ensure_local_tts_started().await {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"detail": err})),
+                )
+                    .into_response();
+            }
+            local_tts_started = true;
+        } else {
+            if let Some(tts_obj) = settings
+                .pointer_mut("/services/tts")
+                .and_then(Value::as_object_mut)
+            {
+                tts_obj.insert("enabled".into(), json!(false));
+                settings_dirty = true;
+            }
+            st.stop_local_tts();
+        }
+    }
+
     let has_vision_update = [
         "vision_enabled",
         "vision_backend",
@@ -787,6 +1019,7 @@ async fn post_guide_save(
     Json(json!({
         "ok": true,
         "tts_url": st.current_tts_url(),
+        "local_tts_started": local_tts_started,
         "browser_tts": browser_tts_enabled(&settings),
         "openrouter_tts": openrouter_tts_enabled(&settings),
         "openrouter_tts_model": openrouter_tts_model(&settings),
@@ -1093,6 +1326,11 @@ async fn post_tts_say(State(st): State<AppState>, headers: HeaderMap, body: Byte
         _ => None,
     };
     let cur_tts = st.current_tts_url();
+    let local_timeout = if cur_tts.contains("127.0.0.1") || cur_tts.contains("localhost") {
+        read_tts_timeouts_ms(&st.paths.root).1.max(75_000)
+    } else {
+        read_tts_timeouts_ms(&st.paths.root).1
+    };
     let remote_res = if cur_tts.trim().is_empty() {
         Err("TTS server unavailable".to_string())
     } else {
@@ -1103,7 +1341,7 @@ async fn post_tts_say(State(st): State<AppState>, headers: HeaderMap, body: Byte
             &st.voice_adapter,
             &tts_text,
             lang,
-            read_tts_timeouts_ms(&st.paths.root).1,
+            local_timeout,
         )
         .await
     };
@@ -2671,7 +2909,7 @@ mod tests {
         .unwrap();
 
         let st = SpeechState::new_default(tmp.path().to_path_buf()).unwrap();
-        let app = build_router(st, LocalGuardConfig::new("", 53000));
+        let app = build_router(st.clone(), LocalGuardConfig::new("", 53000));
 
         let health = app
             .clone()
@@ -2845,5 +3083,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(nb_resp.status(), StatusCode::OK);
+        assert_eq!(st.tts_audio_format, "wav");
+
+        let eng = tmp.path().join("vendor").join("tts-engine");
+        fs::create_dir_all(eng.join("Speakers").join("MekaHime_Amika")).unwrap();
+        fs::create_dir_all(eng.join(".venv").join("bin")).unwrap();
+        fs::write(eng.join("main.py"), "").unwrap();
+        fs::write(
+            eng.join("Speakers")
+                .join("MekaHime_Amika")
+                .join("MekaHime_Amika.ckpt"),
+            "",
+        )
+        .unwrap();
+        fs::write(eng.join(".venv").join("bin").join("python"), "").unwrap();
+        assert!(check_mekahime_dir(&eng, None).is_some());
     }
 }

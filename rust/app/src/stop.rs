@@ -238,6 +238,13 @@ fn owned_legacy_or_rust(root: &Path, procs: &[ProcEntry]) -> BTreeMap<u32, Strin
                 .to_string();
             owned.entry(p.pid).or_insert(bname);
         }
+        // Also stop local MekaHime_Amika TTS server started for this instance on :8002
+        if p.cmdline.contains("main.py")
+            && p.cmdline.contains("MekaHime_Amika")
+            && p.cmdline.contains("8002")
+        {
+            owned.entry(p.pid).or_insert_with(|| "tts".to_string());
+        }
     }
     owned
 }

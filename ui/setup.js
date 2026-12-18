@@ -137,12 +137,27 @@
     if ($("ttsUrlInput") && !$("ttsUrlInput").value.trim() && g.tts_url) {
       $("ttsUrlInput").value = g.tts_url;
     }
+    if ($("localTtsBtn")) {
+      const localInstalled = !!g.local_tts_installed;
+      $("localTtsBtn").hidden = !localInstalled;
+      if (localInstalled) {
+        const localRunning = g.local_tts_state === "ready" || (ttsProbe && ttsProbe.remote_ok && String(g.tts_url || "").includes("127.0.0.1"));
+        const localWarming = g.local_tts_state === "loading";
+        $("localTtsBtn").textContent = localRunning
+          ? "Local MekaHime_Amika Online ✓"
+          : localWarming
+          ? "Warming up MekaHime_Amika…"
+          : "Start Local MekaHime_Amika (:8002)";
+      }
+    }
     if ($("ttsUrlSaveStatus")) {
-      $("ttsUrlSaveStatus").textContent = g.tts_url
+      $("ttsUrlSaveStatus").textContent = g.local_tts_state === "loading"
+        ? "Loading MekaHime_Amika weights onto CPU (~20–35s)…"
+        : g.tts_url
         ? (ttsProbe && ttsProbe.remote_ok)
           ? `Online ✓ (${ttsProbe.character || "MekaHime_Amika"})`
-          : "Saved, waiting for Kaggle/Colab tunnel"
-        : "Optional (needed only for authentic GPU MekaHime_Amika)";
+          : "Saved, waiting for local :8002 or Kaggle/Colab tunnel"
+        : "Optional (use Local :8002 or Free Kaggle/Colab GPU)";
     }
     if ($("visEnabled")) {
       $("visEnabled").checked = !!g.vision_enabled;
@@ -180,7 +195,7 @@
       const preset = ($("voiceTonePreset") && $("voiceTonePreset").value) || "amika";
       const tuner = window.OA && window.OA.voiceTuner;
       const picked = tuner ? tuner.pickBrowserVoice(window.speechSynthesis.getVoices() || [], text) : { lang: "en-IN", voice: null };
-      const params = tuner ? tuner.browserParams("casual_happy", preset) : { pitch: 1.28, rate: 1.08 };
+      const params = tuner ? tuner.browserParams("casual_happy", preset, picked.voice) : { pitch: 1.10, rate: 1.06 };
       const u = new SpeechSynthesisUtterance(text);
       u.lang = picked.lang;
       if (picked.voice) u.voice = picked.voice;
@@ -293,6 +308,34 @@
       btn.disabled = false;
     }
   });
+
+  if ($("localTtsBtn")) {
+    $("localTtsBtn").addEventListener("click", async () => {
+      const btn = $("localTtsBtn");
+      btn.disabled = true;
+      $("ttsUrlInput").value = "http://127.0.0.1:8002";
+      $("ttsUrlSaveStatus").textContent = "Starting local MekaHime_Amika engine (~20–35s warm-up)…";
+      try {
+        await postAction("/api/guide/save", "guide-save", { local_tts: true });
+        toast("Starting MekaHime_Amika locally on :8002… waiting for warm-up.");
+        for (let i = 0; i < 45; i++) {
+          const probe = await getJSON("/api/tts_probe").catch(() => ({ ok: false }));
+          if (probe && probe.remote_ok) {
+            toast("MekaHime_Amika is online ✓! Authentic voice active.");
+            await health();
+            return;
+          }
+          await new Promise((r) => setTimeout(r, 2000));
+        }
+        toast("MekaHime_Amika is still warming up in logs/tts.log; check status in a few seconds.", true);
+        await health();
+      } catch (error) {
+        toast(String(error.message || error), true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
 
   $("ttsUrlSaveBtn").addEventListener("click", async () => {
     const tts_url = $("ttsUrlInput").value.trim();

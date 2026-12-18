@@ -431,7 +431,7 @@
       if (preset === "soft") {
         return { hpHz: 115, deMudDb: -2.6, presenceDb: 1.8, airDb: 1.2, detuneCents: 0 };
       }
-      return { hpHz: 145, deMudDb: -4.2, presenceDb: 3.0, airDb: 2.4, detuneCents: 30 };
+      return { hpHz: 145, deMudDb: -4.2, presenceDb: 3.0, airDb: 2.4, detuneCents: 0 };
     },
     pickBrowserVoice(voices, text) {
       const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN"
@@ -455,20 +455,24 @@
       }).sort((a, b) => b.score - a.score);
       return { lang, voice: scored.length ? scored[0].v : null };
     },
-    browserParams(tone, preset) {
+    browserParams(tone, preset, voice) {
       const t = String(tone || "").toLowerCase();
-      if (preset === "raw") return { pitch: 1.05, rate: 1.04 };
-      if (preset === "soft") {
-        if (/sad|tearful|sleepy|tired|worried/.test(t)) return { pitch: 1.14, rate: 0.96 };
-        if (/happy|playful|laughing|excited/.test(t)) return { pitch: 1.24, rate: 1.05 };
-        return { pitch: 1.18, rate: 1.01 };
+      const vName = String((voice && voice.name) || "");
+      const basicSynth = !voice || !!voice.localService || /espeak|speechd|festival|mbrola/i.test(vName);
+      let p = 1.24, r = 1.07;
+      if (preset === "raw") { p = 1.05; r = 1.04; }
+      else if (preset === "soft") {
+        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.12; r = 0.96; }
+        else if (/happy|playful|laughing|excited/.test(t)) { p = 1.22; r = 1.05; }
+        else { p = 1.16; r = 1.01; }
+      } else {
+        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.18; r = 0.97; }
+        else if (/shy|embarrassed|caring|smile|whisper/.test(t)) { p = 1.24; r = 1.03; }
+        else if (/happy|very_happy|playful|laughing|excited/.test(t)) { p = 1.30; r = 1.10; }
+        else if (/angry|frustrated|cold|jealous/.test(t)) { p = 1.20; r = 1.08; }
       }
-      // "amika" default: sweet, light, bright 18-year-old Kyoto companion tone
-      if (/sad|tearful|sleepy|tired|worried/.test(t)) return { pitch: 1.20, rate: 0.97 };
-      if (/shy|embarrassed|caring|smile|whisper/.test(t)) return { pitch: 1.26, rate: 1.03 };
-      if (/happy|very_happy|playful|laughing|excited/.test(t)) return { pitch: 1.34, rate: 1.11 };
-      if (/angry|frustrated|cold|jealous/.test(t)) return { pitch: 1.22, rate: 1.09 };
-      return { pitch: 1.28, rate: 1.08 };
+      if (basicSynth) p = Math.min(p, preset === "raw" ? 1.04 : 1.10);
+      return { pitch: p, rate: r };
     },
     async playStyledAudio(b64, fmt, provider, preset, volume) {
       const Ctx = window.AudioContext || window.webkitAudioContext;

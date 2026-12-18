@@ -474,6 +474,13 @@ pub async fn ws_vlm_feed(
 
 // ---------------- Socket.IO v5 Clients (Brain & TTS) ---------------- //
 
+fn is_loopback_url(http_url: &str) -> bool {
+    url::Url::parse(http_url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|h| matches!(h.as_str(), "127.0.0.1" | "localhost" | "[::1]" | "::1"))
+}
+
 fn to_ws_sio_url(http_url: &str) -> String {
     let base = http_url
         .trim_end_matches('/')
@@ -530,6 +537,7 @@ pub enum DialogInternalMsg {
     BrainEvent { event: String, data: Value },
     BrainLost,
     TtsEvent { event: String, data: Value },
+    TtsStatus(bool),
     FirstAudioProtect(String),
     InflightTimeout { task_id: String, turn_id: String },
     TimelineTick,
@@ -2333,7 +2341,11 @@ impl DialogMachine {
                 });
             }
 
-            let (first_audio_ms, sentence_ms) = read_tts_timeouts_ms(&self.st.paths.root);
+            let (mut first_audio_ms, mut sentence_ms) = read_tts_timeouts_ms(&self.st.paths.root);
+            if use_native_sio && is_loopback_url(&self.st.current_tts_url()) {
+                first_audio_ms = first_audio_ms.max(4_000);
+                sentence_ms = sentence_ms.max(75_000);
+            }
             let tx = self.internal_tx.clone();
             let tid_copy = tid.clone();
             let task_copy = task_id.clone();
@@ -2680,22 +2692,41 @@ async fn run_ws_dialog(st: AppState, from_pet: bool, mut socket: WebSocket) {
         tts.connect_and_run(tts_target.clone(), true, internal_tx.clone()),
     );
     let tts_reconn_stop = Arc::new(AtomicBool::new(false));
-    if !tts_ok && !tts_target.trim().is_empty() {
+    {
         let stop_flag = Arc::clone(&tts_reconn_stop);
+        let st_bg = Arc::clone(&st);
         let tts_bg = tts.clone();
-        let tts_url_bg = tts_target.clone();
         let itx_bg = internal_tx.clone();
         tokio::spawn(async move {
-            for _ in 0..90 {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                if stop_flag.load(Ordering::Relaxed) || tts_bg.is_connected() {
+            let mut active_target = tts_target;
+            let mut was_conn = tts_ok;
+            while !stop_flag.load(Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                if stop_flag.load(Ordering::Relaxed) {
                     break;
                 }
-                if tts_bg
-                    .connect_and_run(tts_url_bg.clone(), true, itx_bg.clone())
-                    .await
-                {
-                    break;
+                let desired = st_bg.current_tts_url();
+                if desired != active_target {
+                    tts_bg.disconnect();
+                    active_target = desired;
+                    if was_conn {
+                        was_conn = false;
+                        let _ = itx_bg.send(DialogInternalMsg::TtsStatus(false));
+                    }
+                }
+                let now_conn = tts_bg.is_connected();
+                if now_conn != was_conn {
+                    was_conn = now_conn;
+                    let _ = itx_bg.send(DialogInternalMsg::TtsStatus(now_conn));
+                }
+                if !now_conn && !active_target.trim().is_empty() {
+                    let ok = tts_bg
+                        .connect_and_run(active_target.clone(), true, itx_bg.clone())
+                        .await;
+                    if ok != was_conn {
+                        was_conn = ok;
+                        let _ = itx_bg.send(DialogInternalMsg::TtsStatus(ok));
+                    }
                 }
             }
         });
@@ -2781,6 +2812,9 @@ async fn run_ws_dialog(st: AppState, from_pet: bool, mut socket: WebSocket) {
                         }
                     }
                     Some(DialogInternalMsg::TtsEvent { event, data }) => machine.on_tts_event(event, data).await,
+                    Some(DialogInternalMsg::TtsStatus(connected)) => {
+                        machine.send_ws(json!({"type": "tts_status", "connected": connected}));
+                    }
                     Some(DialogInternalMsg::FirstAudioProtect(tid)) => {
                         machine.tts_first_audio_sent = true;
                         machine.protect_turn(&tid).await;
@@ -2788,12 +2822,24 @@ async fn run_ws_dialog(st: AppState, from_pet: bool, mut socket: WebSocket) {
                     }
                     Some(DialogInternalMsg::InflightTimeout { task_id, turn_id }) => {
                         if machine.tts_inflight.as_ref().is_some_and(|i| i.task_id == task_id) {
-                            let idx = machine.tts_inflight.as_ref().map(|i| i.idx).unwrap_or(0);
+                            let stale = machine.tts_inflight.take();
+                            let idx = stale.as_ref().map(|i| i.idx).unwrap_or(0);
                             if let Ok(mut tl) = machine.st.timeline.lock() {
                                 tl.note_tts_failed(&turn_id, idx);
                             }
                             machine.arm_timeline_tick();
-                            machine.tts_inflight = None;
+                            if let Some(s) = stale
+                                && machine.committed_turn_id.as_deref() == Some(turn_id.as_str())
+                            {
+                                machine.send_ws(json!({
+                                    "type": "tts_error",
+                                    "turn_id": s.tts_turn_id,
+                                    "idx": s.idx,
+                                    "error": "TTS sentence timed out",
+                                    "kind": s.kind,
+                                    "surface_last": machine.surface_last_item(&s.kind),
+                                }));
+                            }
                             machine.pump_tts_queue();
                             machine.maybe_send_speech_done().await;
                             machine.sync_busy_flag();
@@ -2956,6 +3002,14 @@ mod tests {
         let (w_tags, w_speed) = fish_audio_prosody(Some("whisper_caring"));
         assert_eq!(w_tags, "[whispering] ");
         assert!(w_speed < 1.0);
+    }
+
+    #[test]
+    fn loopback_url_detection_matches_local_hosts() {
+        assert!(is_loopback_url("http://127.0.0.1:8002"));
+        assert!(is_loopback_url("http://localhost:8002"));
+        assert!(!is_loopback_url("https://demo.trycloudflare.com"));
+        assert!(!is_loopback_url(""));
     }
 
     #[tokio::test]
