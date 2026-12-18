@@ -1011,9 +1011,10 @@ mod tests {
         let root = Path::new("/tmp/amika-test");
         let s = json!("bin/hermes serve --port 8080");
         let cmd = parse_autostart_cmd(root, &s);
+        let expected_bin = root.join("bin/hermes").to_string_lossy().into_owned();
         assert_eq!(
             cmd,
-            vec!["/tmp/amika-test/bin/hermes", "serve", "--port", "8080"]
+            vec![expected_bin, "serve".into(), "--port".into(), "8080".into()]
         );
 
         let obj = json!({"command": "nanomuse", "args": ["--mcp"]});
@@ -1024,13 +1025,17 @@ mod tests {
     fn parse_service_cmd_resolves_only_program() {
         let root = Path::new("/tmp/amika-test");
         let cfg = json!({"command": ["vendor/bin/python", "dir/main.py", "--port", "8002"]});
+        let expected_prog = root
+            .join("vendor/bin/python")
+            .to_string_lossy()
+            .into_owned();
         assert_eq!(
             parse_service_cmd(root, &cfg),
             vec![
-                "/tmp/amika-test/vendor/bin/python",
-                "dir/main.py",
-                "--port",
-                "8002"
+                expected_prog,
+                "dir/main.py".into(),
+                "--port".into(),
+                "8002".into()
             ]
         );
     }
