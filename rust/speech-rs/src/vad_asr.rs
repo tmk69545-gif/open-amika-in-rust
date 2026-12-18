@@ -45,7 +45,7 @@ impl Default for AdaptiveEnergyVad {
 impl AdaptiveEnergyVad {
     pub fn new() -> Self {
         Self {
-            noise_rms: 0.008,
+            noise_rms: 0.012,
             smooth_prob: 0.0,
         }
     }
@@ -53,7 +53,7 @@ impl AdaptiveEnergyVad {
 
 impl VadDetector for AdaptiveEnergyVad {
     fn reset(&mut self) {
-        self.noise_rms = 0.008;
+        self.noise_rms = 0.012;
         self.smooth_prob = 0.0;
     }
 
@@ -63,6 +63,7 @@ impl VadDetector for AdaptiveEnergyVad {
         }
         let sum_sq: f32 = frame.iter().map(|&s| s * s).sum();
         let rms = (sum_sq / frame.len() as f32).sqrt();
+        let peak = frame.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
 
         let mut zcr = 0usize;
         for pair in frame.windows(2) {
@@ -71,14 +72,14 @@ impl VadDetector for AdaptiveEnergyVad {
             }
         }
         let zcr_ratio = zcr as f32 / frame.len() as f32;
-        let ratio = rms / self.noise_rms.max(0.005);
-        let raw_score = if rms < 0.017 || zcr_ratio > 0.46 {
+        let ratio = rms / self.noise_rms.max(0.008);
+        let raw_score = if rms < 0.024 || peak < 0.065 || !(0.008..=0.44).contains(&zcr_ratio) {
             0.04
         } else {
-            ((ratio - 1.8) / 2.6).clamp(0.0, 1.0)
+            ((ratio - 2.1) / 2.4).clamp(0.0, 1.0)
         };
-        if raw_score < 0.55 {
-            self.noise_rms = (self.noise_rms * 0.96 + rms * 0.04).clamp(0.004, 0.04);
+        if raw_score < 0.55 || rms < self.noise_rms * 2.2 {
+            self.noise_rms = (self.noise_rms * 0.94 + rms * 0.06).clamp(0.005, 0.06);
         }
         self.smooth_prob = self.smooth_prob * 0.35 + raw_score * 0.65;
         self.smooth_prob
@@ -99,16 +100,37 @@ pub struct HttpAsrBackend {
     client: Client,
 }
 
-const COMPAT_ASR_HALLUCINATIONS: &[&str] = &[
-    "thank you",
-    "thank you.",
+const COMPAT_ALWAYS_DROP_PHRASES: &[&str] = &[
+    "",
+    "a mika",
     "thanks for watching",
-    "thanks for watching.",
-    "you",
-    "you.",
-    "bye",
-    "bye.",
+    "subtitles by the amara org community",
     "subtitles by the amara.org community",
+    "mbc",
+];
+
+const COMPAT_QUIET_HALLUCINATIONS: &[&str] = &[
+    "thank you",
+    "thank you very much",
+    "thank you so much",
+    "thanks",
+    "you",
+    "bye",
+    "bye bye",
+    "goodbye",
+    "amika",
+    "mika",
+    "ok",
+    "okay",
+    "oh",
+    "hm",
+    "hmm",
+    "uh",
+    "um",
+    "ah",
+    "so",
+    "yeah",
+    "music",
 ];
 
 fn sample_rms(samples: &[f32]) -> f32 {
@@ -119,13 +141,40 @@ fn sample_rms(samples: &[f32]) -> f32 {
     (sum_sq / samples.len() as f32).sqrt()
 }
 
-pub fn filter_compat_asr_text(raw_text: &str, rms: f32) -> String {
+fn sample_peak(samples: &[f32]) -> f32 {
+    samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()))
+}
+
+fn normalize_transcript_phrase(s: &str) -> String {
+    let trimmed = s
+        .trim()
+        .trim_matches(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '.' | ',' | '!' | '?' | '。' | '，' | '！' | '？' | '…' | '"' | '\'' | '-'
+                )
+        })
+        .to_ascii_lowercase();
+    trimmed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn filter_compat_asr_text(raw_text: &str, rms: f32, peak: f32) -> String {
     let cleaned = strip_sensevoice_tags(raw_text.trim());
-    if rms < 0.011
-        && COMPAT_ASR_HALLUCINATIONS
-            .iter()
-            .any(|h| cleaned.eq_ignore_ascii_case(h))
+    let lower = cleaned.to_ascii_lowercase();
+    if cleaned.contains('♪')
+        || lower.contains("[music]")
+        || lower.contains("(music)")
+        || lower.contains("[applause]")
+        || lower.contains("[blank_audio]")
     {
+        return String::new();
+    }
+    let norm = normalize_transcript_phrase(&cleaned);
+    if norm.starts_with("subtitles by ") || COMPAT_ALWAYS_DROP_PHRASES.iter().any(|&p| norm == p) {
+        return String::new();
+    }
+    if rms < 0.040 && peak < 0.16 && COMPAT_QUIET_HALLUCINATIONS.iter().any(|&p| norm == p) {
         return String::new();
     }
     cleaned
@@ -176,7 +225,8 @@ impl AsrBackend for OpenAiCompatAsrBackend {
     fn transcribe<'a>(&'a self, audio_16k: &'a [f32], lang: &'a str) -> AsrFuture<'a> {
         Box::pin(async move {
             let rms = sample_rms(audio_16k);
-            if audio_16k.is_empty() || rms < 0.003 {
+            let peak = sample_peak(audio_16k);
+            if audio_16k.len() < (TARGET_FS as usize / 4) || rms < 0.014 || peak < 0.055 {
                 return Ok((String::new(), String::new()));
             }
             let wav = encode_pcm16_wav(audio_16k, TARGET_FS)?;
@@ -188,8 +238,7 @@ impl AsrBackend for OpenAiCompatAsrBackend {
                 .part("file", part)
                 .text("model", self.model.clone())
                 .text("response_format", "json")
-                .text("temperature", "0")
-                .text("prompt", "Amika.");
+                .text("temperature", "0");
             let norm_lang = lang.trim().to_ascii_lowercase();
             if !matches!(norm_lang.as_str(), "" | "auto" | "mixed") {
                 form = form.text("language", norm_lang);
@@ -210,7 +259,7 @@ impl AsrBackend for OpenAiCompatAsrBackend {
             }
             let val: Value = resp.json().await.map_err(|e| e.to_string())?;
             let text = val.get("text").and_then(Value::as_str).unwrap_or("");
-            let cleaned = filter_compat_asr_text(text, rms);
+            let cleaned = filter_compat_asr_text(text, rms, peak);
             Ok((cleaned.clone(), cleaned))
         })
     }
@@ -723,11 +772,31 @@ mod tests {
     }
 
     #[test]
+    fn vad_ignores_ambient_hum_and_single_clicks() {
+        let mut vad = AdaptiveEnergyVad::new();
+        let hum: Vec<f32> = (0..FRAME_SAMPLES)
+            .map(|i| 0.025 * ((i as f32 * 0.04).sin()))
+            .collect();
+        for _ in 0..40 {
+            assert!(vad.speech_prob(&hum) < 0.6);
+        }
+        let mut click = vec![0.002f32; FRAME_SAMPLES];
+        click[10] = 0.09;
+        click[11] = -0.07;
+        assert!(vad.speech_prob(&click) < 0.6);
+    }
+
+    #[test]
     fn compat_asr_filters_silence_hallucinations() {
-        assert_eq!(filter_compat_asr_text("Thank you.", 0.005), "");
-        assert_eq!(filter_compat_asr_text("Thank you.", 0.05), "Thank you.");
+        assert_eq!(filter_compat_asr_text("Thank you.", 0.005, 0.02), "");
+        assert_eq!(filter_compat_asr_text("Thank you.", 0.022, 0.08), "");
+        assert_eq!(filter_compat_asr_text("A Mika.", 0.08, 0.4), "");
         assert_eq!(
-            filter_compat_asr_text("  Namaste Amika  ", 0.004),
+            filter_compat_asr_text("Thank you.", 0.06, 0.28),
+            "Thank you."
+        );
+        assert_eq!(
+            filter_compat_asr_text("  Namaste Amika  ", 0.05, 0.25),
             "Namaste Amika"
         );
         let backend =

@@ -3,7 +3,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,6 +34,7 @@ pub struct InstanceRecord {
     pub processes: Vec<TrackedProc>,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 #[derive(Debug, Clone)]
 pub struct ProcEntry {
     pub pid: u32,
@@ -45,6 +48,7 @@ pub struct ProcEntry {
     pub start_ticks: u64,
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 const CORE_SCRIPTS: &[&str] = &[
     "launch.py",
     "brain/webui.py",
@@ -72,6 +76,7 @@ pub fn proc_stat(pid: u32) -> Option<(char, i32, i32, u64)> {
     Some((state, group, session, start_ticks))
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn linux_processes() -> Vec<ProcEntry> {
     let mut out = Vec::new();
     let Ok(entries) = fs::read_dir("/proc") else {
@@ -120,6 +125,7 @@ pub fn linux_processes() -> Vec<ProcEntry> {
     out
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn owned_from_instance(root: &Path, procs: &[ProcEntry]) -> BTreeMap<u32, String> {
     let mut out = BTreeMap::new();
     let path = instance_path(root);
@@ -153,6 +159,7 @@ fn owned_from_instance(root: &Path, procs: &[ProcEntry]) -> BTreeMap<u32, String
     out
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn owned_legacy_or_rust(root: &Path, procs: &[ProcEntry]) -> BTreeMap<u32, String> {
     let mut owned = owned_from_instance(root, procs);
     let canon_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
@@ -356,6 +363,7 @@ fn stop_from_record(root: &Path) -> Result<BTreeMap<u32, String>, String> {
     Ok(stopped)
 }
 
+#[cfg(not(windows))]
 fn send_signal(pid: u32, group: bool, sig: &str) {
     let target = if group {
         format!("-{pid}")
@@ -365,10 +373,12 @@ fn send_signal(pid: u32, group: bool, sig: &str) {
     let _ = Command::new("kill").args([sig, "--", &target]).output();
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn pid_alive_matching(pid: u32, start_ticks: u64) -> bool {
     proc_stat(pid).is_some_and(|(st, _, _, ticks)| st != 'Z' && ticks == start_ticks)
 }
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn kill_tree_safe(pid: u32, group: bool, start_ticks: u64, timeout: Duration) {
     if !pid_alive_matching(pid, start_ticks) {
         return;

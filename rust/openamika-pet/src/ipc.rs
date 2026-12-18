@@ -4,7 +4,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
@@ -114,11 +114,15 @@ pub enum KnockVerdict {
 #[cfg(unix)]
 mod imp {
     use super::*;
+    use std::fs::{File, OpenOptions};
+    #[cfg(target_os = "linux")]
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
 
-    use rustix::fs::{FlockOperation, Mode, OFlags};
+    use rustix::fs::FlockOperation;
+    #[cfg(target_os = "linux")]
+    use rustix::fs::{Mode, OFlags};
 
     fn current_uid() -> u32 {
         rustix::process::getuid().as_raw()

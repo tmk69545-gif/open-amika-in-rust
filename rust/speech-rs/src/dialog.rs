@@ -42,6 +42,7 @@ const FRAME_MS: f64 = (FRAME_SAMPLES as f64) * 1000.0 / (SAMPLE_RATE as f64);
 const VAD_POS_THRESHOLD: f32 = 0.60;
 const VAD_NEG_THRESHOLD: f32 = 0.45;
 const REDEMPTION_FRAMES: usize = 4;
+const MIN_VOICED_FRAMES: usize = 5;
 const LONG_PAUSE_MS: f64 = 500.0;
 const OFFLINE_PAUSE_MS: f64 = 900.0;
 const PRE_SPEECH_PAD_MS: f64 = 200.0;
@@ -974,6 +975,7 @@ struct DialogMachine {
     speech_frames: Vec<Vec<f32>>,
     pre_buffer: VecDeque<Vec<f32>>,
     silence_frames: usize,
+    voiced_frames: usize,
     probe_start_ms: Option<i64>,
     probe_frames: Vec<Vec<f32>>,
 
@@ -1044,6 +1046,7 @@ impl DialogMachine {
             speech_frames: Vec::new(),
             pre_buffer: VecDeque::with_capacity(((PRE_SPEECH_PAD_MS / FRAME_MS) as usize).max(1)),
             silence_frames: 0,
+            voiced_frames: 0,
             probe_start_ms: None,
             probe_frames: Vec::new(),
             turn_seq: 0,
@@ -1133,6 +1136,7 @@ impl DialogMachine {
     fn reset_utterance(&mut self) {
         self.speech_frames.clear();
         self.silence_frames = 0;
+        self.voiced_frames = 0;
         self.state = VadState::Idle;
         self.last_partial.clear();
         self.last_partial_raw.clear();
@@ -1278,6 +1282,7 @@ impl DialogMachine {
                     let stashed_probe = std::mem::take(&mut self.probe_frames);
                     let probe_start = self.probe_start_ms.take();
                     self.state = VadState::Speaking;
+                    self.voiced_frames = 0;
                     let ts = now_ms();
                     self.utt_speech_start_ms = Some(probe_start.unwrap_or(ts));
                     self.last_trigger_ms = None;
@@ -1322,6 +1327,7 @@ impl DialogMachine {
                             self.my_partial_pending = self.compute_my_partial();
                         }
                         self.speech_frames.clear();
+                        self.voiced_frames = 0;
                         self.vad.reset();
                         while let Some(pf) = self.pre_buffer.pop_front() {
                             self.speech_frames.push(pf);
@@ -1345,6 +1351,7 @@ impl DialogMachine {
                 VadState::Speaking => {}
             }
             self.silence_frames = 0;
+            self.voiced_frames += 1;
             self.speech_frames.push(frame);
         } else {
             match self.state {
@@ -1364,7 +1371,9 @@ impl DialogMachine {
                         self.state = VadState::ShortPause;
                         let trig = now_ms();
                         self.last_trigger_ms = Some(trig);
-                        self.do_partial(trig).await;
+                        if self.voiced_frames >= MIN_VOICED_FRAMES {
+                            self.do_partial(trig).await;
+                        }
                     }
                 }
                 VadState::ShortPause => {
@@ -1421,6 +1430,9 @@ impl DialogMachine {
     }
 
     async fn run_asr(&self) -> (String, String, i64) {
+        if self.voiced_frames < MIN_VOICED_FRAMES {
+            return (String::new(), String::new(), 0);
+        }
         // Keep trailing pause padding compact (~200 ms) so ASR never transcribes long dead air.
         let trim_tail = self.silence_frames.saturating_sub(6);
         let active_len = self.speech_frames.len().saturating_sub(trim_tail);

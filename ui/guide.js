@@ -129,8 +129,8 @@
       if (models.length) {
         const names = models.map((m) => m.name);
         const preferred =
-          names.find((n) => n.includes("gpt-oss-120b") || n.includes("gemini-2.5-flash")) ||
-          names.find((n) => n.includes("llama-3.3-70b") || n.includes("qwen")) ||
+          names.find((n) => n.includes("gpt-oss-20b") || n.includes("gemini-2.5-flash")) ||
+          names.find((n) => n.includes("gpt-oss-120b") || n.includes("llama-3.3-70b")) ||
           names[0];
         await postAction("/api/build_f/compat/use", "compat-use", { model: preferred }).catch(() => {});
         toast(`Connected! ${models.length} models detected, activated ${preferred}.`);
