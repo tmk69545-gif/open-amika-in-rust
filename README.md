@@ -22,7 +22,6 @@
 ## Pure-Rust Features (By `unknow dev`)
 
 - **100% Pure Rust Runtime (Zero Python Required):** Single ~31 MiB RSS `openamika` binary hosting Brain (`:5202`), Speech/UI/Groq-Whisper ASR (`:53000`), Embedder (`:8011`), Vision (`:8014`), and Messengers (`:5215`). Starts in <1 second.
-- **First-Time Free Setup Guide (`/guide`):** On very first launch, automatically opens an interactive setup screen with **100% free API provider links**, preset buttons, Colab GPU voice tester, Live2D check, and one-click activation.
 - **Native Transparent Desktop Pet (`openamika-pet`):** Pure-Rust `tao` + `wry` (`--features pet-webview`) frameless transparent always-on-top Live2D pet across **Windows (WebView2)**, **macOS (WKWebView)**, and **Linux (WebKitGTK)** — zero background box, drag anywhere on Amika, scroll wheel to zoom around her feet, and hover dock (`Power`, `Mic`, `Camera`, `Full page`, `Close`).
 - **Turn-Gated Webcam Eyes (`openamika-vision`):** Captures frames on-demand when Camera (`c`) is ON and you speak/type (`"mode": "turn"` + 10s scene diff cache) so free Vision quotas last all day.
 - **Authentic GPU Voice for Free:** Uses `scripts/OpenAmika_Free_GPU_Voice.ipynb` on **Google Colab Free T4 GPU** so CPU-only laptops get instant `MekaHime_Amika` anime voice replies.
