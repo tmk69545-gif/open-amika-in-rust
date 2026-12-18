@@ -62,8 +62,8 @@ jobs:
         run: |
           set -euo pipefail
           unset CFLAGS LDFLAGS
-          cargo ndk --platform 24 --target arm64-v8a build --release --target-dir rust/target-android --manifest-path rust/app/Cargo.toml --bin openamika
-          cargo ndk --platform 24 --target arm64-v8a build --release --target-dir rust/target-android --manifest-path rust/scripts-rs/Cargo.toml --bin openamika-scripts
+          (cd rust/app && cargo ndk --platform 24 --target arm64-v8a build --release --target-dir ../target-android --bin openamika)
+          (cd rust/scripts-rs && cargo ndk --platform 24 --target arm64-v8a build --release --target-dir ../target-android --bin openamika-scripts)
 
           STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
@@ -184,6 +184,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-android-aarch64, build-linux-x86_64, build-macos-arm64, build-windows-x86_64]
+    if: always() && needs.build-android-aarch64.result == 'success' && needs.build-linux-x86_64.result == 'success' && needs.build-windows-x86_64.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
