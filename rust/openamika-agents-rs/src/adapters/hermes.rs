@@ -182,11 +182,11 @@ impl HermesAdapter {
         timeout_s: f64,
         poll_s: f64,
     ) -> Self {
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(90))
             .connect_timeout(Duration::from_secs(30))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|_| openamika_po_contract::http::client());
         Self {
             base: base_url.trim_end_matches('/').to_string(),
             key,

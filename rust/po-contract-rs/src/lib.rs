@@ -2,6 +2,7 @@
 
 pub mod deep;
 pub mod emotion;
+pub mod http;
 pub mod lang;
 pub mod repeat;
 pub mod surface;

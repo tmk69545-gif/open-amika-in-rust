@@ -51,7 +51,7 @@ impl OllamaVisionBackend {
         model: impl Into<String>,
         max_tokens: u32,
     ) -> Result<Self, String> {
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;
@@ -128,7 +128,7 @@ impl OpenAiVisionBackend {
         model: impl Into<String>,
         max_tokens: u32,
     ) -> Result<Self, String> {
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;

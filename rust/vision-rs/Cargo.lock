@@ -1223,10 +1223,13 @@ dependencies = [
  "chrono",
  "fancy-regex",
  "regex",
+ "reqwest 0.13.5",
+ "rustls 0.23.49",
  "serde",
  "serde_json",
  "unicode-general-category",
  "unicode-normalization",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]
@@ -1255,6 +1258,7 @@ dependencies = [
  "clap",
  "futures-util",
  "image",
+ "openamika-po-contract",
  "openamika-scripts",
  "reqwest 0.13.5",
  "serde",

@@ -410,7 +410,7 @@ pub struct FetchOptions<'a> {
 /// Build an HTTP client that disables automatic redirects so `fetch` controls
 /// `SameHostAuthRedirect` manually.
 pub fn build_http_client(timeout_s: u64) -> Result<Client, FetchError> {
-    Client::builder()
+    openamika_po_contract::http::client_builder()
         .redirect(Policy::none())
         .timeout(Duration::from_secs(timeout_s))
         .build()

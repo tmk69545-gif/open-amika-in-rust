@@ -14,7 +14,6 @@ use openamika_brain::providers::{compat_base_url, ollama_base_url, read_env_var}
 use openamika_brain::tools::{IOT_REQUIRED_CODE, iot_accepted_version, turns_on_iot};
 use openamika_iot::disclaimer::IOT_DISCLAIMER_VERSION;
 use openamika_po_contract::template::check_template_dir;
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
@@ -293,10 +292,10 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
         ),
     }
 
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(3))
         .build()
-        .unwrap_or_default();
+        .unwrap_or_else(|_| openamika_po_contract::http::client());
 
     // LLM providers / keys / Ollama / Compat checks
     let ol_models = ollama_roles(root);

@@ -116,7 +116,7 @@ impl SpeechState {
         vlm_url: impl Into<String>,
         asr: Arc<dyn AsrBackend>,
     ) -> Result<AppState, String> {
-        let http = Client::builder()
+        let http = openamika_po_contract::http::client_builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .build()

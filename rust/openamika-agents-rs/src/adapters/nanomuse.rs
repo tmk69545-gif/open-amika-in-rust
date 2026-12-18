@@ -65,11 +65,11 @@ impl NanomuseAdapter {
         timeout_s: f64,
         poll_s: f64,
     ) -> Self {
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(60))
             .connect_timeout(Duration::from_secs(30))
             .build()
-            .unwrap_or_default();
+            .unwrap_or_else(|_| openamika_po_contract::http::client());
         let token_lazy = token.is_none();
         let tok = token.unwrap_or_else(read_token_from_env);
         Self {

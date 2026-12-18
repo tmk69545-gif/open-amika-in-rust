@@ -209,7 +209,7 @@ impl BrainState {
             .map(|n| n as usize)
             .unwrap_or(PER_HOUR_DEFAULT);
         let advise_ceiling = Arc::new(AdviseCeiling::new(advise_per_hour));
-        let http = reqwest::Client::builder()
+        let http = openamika_po_contract::http::client_builder()
             .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| format!("build http client: {e}"))?;

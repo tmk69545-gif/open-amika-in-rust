@@ -595,7 +595,7 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
     let vision_port_opt = ports.get("vision").copied();
     let tts_port_opt = ports.get("tts").copied();
 
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| format!("http client: {e}"))?;
@@ -950,7 +950,7 @@ pub async fn wipe_memory(root: &Path, force: bool) -> Result<(), String> {
     let ports = configured_ports(settings.as_ref());
     let brain_port = *ports.get("brain").unwrap_or(&5202);
     let base = format!("http://127.0.0.1:{brain_port}");
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| format!("http client: {e}"))?;

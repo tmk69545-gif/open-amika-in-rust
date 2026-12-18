@@ -208,7 +208,7 @@ impl OpenAiCompatAsrBackend {
             .filter(|m| !m.is_empty())
             .unwrap_or("whisper-large-v3-turbo")
             .to_string();
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;
@@ -267,7 +267,7 @@ impl AsrBackend for OpenAiCompatAsrBackend {
 
 impl HttpAsrBackend {
     pub fn new(endpoint_url: impl Into<String>) -> Result<Self, String> {
-        let client = Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .map_err(|e| e.to_string())?;

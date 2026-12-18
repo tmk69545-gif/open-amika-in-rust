@@ -100,7 +100,7 @@ pub async fn detect_and_configure_ollama(
         .unwrap_or_else(|| OLLAMA_DEFAULT_URL.to_string());
     let base = ollama_base_url(Some(&base))?;
 
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(4))
         .build()
         .map_err(|e| format!("http client: {e}"))?;
@@ -691,10 +691,10 @@ pub async fn run_setup_wizard(
 
     println!("\n[Step 3/5] Local Offline LLM (Ollama + Qwen Model)");
     println!("  Runs 100% offline with zero API keys.");
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(4))
         .build()
-        .unwrap_or_default();
+        .unwrap_or_else(|_| openamika_po_contract::http::client());
     let ollama_base = ollama_base_url(None).unwrap_or_else(|_| OLLAMA_DEFAULT_URL.to_string());
     let mut have_ollama = has_ollama_cli() || ollama_reachable(&client, &ollama_base).await;
     if !have_ollama

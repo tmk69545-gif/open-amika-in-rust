@@ -226,7 +226,7 @@ pub fn build_embed_router(state: Arc<EmbedState>) -> Router {
 }
 
 pub async fn serve_embedder(cfg: EmbedConfig) -> Result<(), String> {
-    let http = Client::builder()
+    let http = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| format!("http client: {e}"))?;
@@ -295,7 +295,7 @@ pub async fn http_embed(
 }
 
 pub async fn check_model_pin(root: &Path, model_id: &str) -> Result<PathBuf, String> {
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|e| format!("http client: {e}"))?;
@@ -367,7 +367,7 @@ pub async fn migrate_embeddings(
         }));
     }
 
-    let client = Client::new();
+    let client = openamika_po_contract::http::client();
     let (_probe, served) = http_embed(&client, embed_url, &["probe".into()], "query").await?;
     if !served.is_empty() && served != model_name {
         return Err(format!(

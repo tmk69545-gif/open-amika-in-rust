@@ -33,6 +33,7 @@ features = ["load-dynamic"]
 optional = true
 
 [dev-dependencies]
+openamika-po-contract = { path = "../po-contract-rs" }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 tempfile = "3.27"
 tokio-tungstenite = "0.30"

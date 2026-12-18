@@ -15,7 +15,6 @@ use flate2::Compression;
 use flate2::write::DeflateEncoder;
 use openamika_brain::memory::read_json;
 use regex::Regex;
-use reqwest::Client;
 use serde_json::{Map, Value, json};
 
 use crate::preflight::{load_settings, read_mem_info_mb, run_preflight};
@@ -294,7 +293,7 @@ async fn system_report_text(root: &Path) -> String {
             .collect();
         lines.push(format!("models: {}", picks.join(", ")));
     }
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(2))
         .build()
         .ok();

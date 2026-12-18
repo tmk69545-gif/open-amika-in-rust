@@ -18,7 +18,6 @@ use messengers_rs::text::{BackgroundLine, TurnSpeaker};
 use openamika_po_contract::deep::{extract_deep, unrepeated};
 use openamika_po_contract::repeat::opening_repeats;
 use openamika_po_contract::surface::parse_surface;
-use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -491,7 +490,7 @@ pub async fn run_eval_addressed(
     temperature: f64,
     timeout_s: u64,
 ) -> Result<bool, String> {
-    let client = Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .timeout(Duration::from_secs(timeout_s))
         .build()
         .map_err(|e| e.to_string())?;

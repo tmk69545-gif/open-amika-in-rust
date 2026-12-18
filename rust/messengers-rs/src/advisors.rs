@@ -178,7 +178,7 @@ async fn post_capped(
     header_action: Option<&str>,
     timeout_s: f64,
 ) -> Result<(u16, Option<Value>), String> {
-    let client = reqwest::Client::builder()
+    let client = openamika_po_contract::http::client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs_f64(timeout_s.max(0.1)))
         .build()

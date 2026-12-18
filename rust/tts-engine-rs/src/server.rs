@@ -491,7 +491,7 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let client = reqwest::Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .no_proxy()
             .build()
             .expect("client");

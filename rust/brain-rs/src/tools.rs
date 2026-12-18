@@ -344,7 +344,7 @@ impl ToolsHub {
                     }
                 }
             }
-            let client = reqwest::Client::builder()
+            let client = openamika_po_contract::http::client_builder()
                 .timeout(Duration::from_secs(20))
                 .build()
                 .map_err(|e| format!("http client: {e}"))?;

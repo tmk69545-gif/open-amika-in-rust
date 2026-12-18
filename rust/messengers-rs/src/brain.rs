@@ -156,7 +156,7 @@ impl BrainLink {
         let delays = [0u64, 1, 2, 4, 8];
         let every = 60u64;
         let mut tries = 0usize;
-        let client = reqwest::Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(5))
             .build()
             .ok();

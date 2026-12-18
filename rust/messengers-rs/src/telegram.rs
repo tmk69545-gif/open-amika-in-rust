@@ -133,10 +133,10 @@ pub struct TelegramBot {
 
 impl TelegramBot {
     pub fn new(outbox: Arc<Outbox>, remember_chat: RememberChatFn) -> Self {
-        let client = reqwest::Client::builder()
+        let client = openamika_po_contract::http::client_builder()
             .timeout(Duration::from_secs(75))
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .unwrap_or_else(|_| openamika_po_contract::http::client());
         Self {
             outbox,
             remember_chat,
