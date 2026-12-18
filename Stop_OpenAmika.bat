@@ -3,8 +3,7 @@ cd /d "%~dp0"
 set "RS_BIN=%~dp0rust\target\release\openamika.exe"
 if exist "%RS_BIN%" (
     "%RS_BIN%" --root "%~dp0" --stop
-    pause
-    exit /b 0
+) else (
+    echo OpenAmika pure-Rust binary not built yet. Nothing running or run scripts\setup_windows_rust.ps1.
 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0Stop_OpenAmika.ps1"
 pause

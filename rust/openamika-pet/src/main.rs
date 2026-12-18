@@ -121,7 +121,36 @@ fn run(cli: Cli) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[cfg(all(target_os = "linux", feature = "pet-webview"))]
+fn ensure_linux_webview_env() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("OPENAMIKA_PET_ENV_APPLIED").is_some() {
+        return;
+    }
+    let need_dmabuf = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none();
+    let has_x11 = std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty());
+    let need_gdk = has_x11 && std::env::var_os("GDK_BACKEND").is_none();
+    if !need_dmabuf && !need_gdk {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(std::env::args_os().skip(1))
+        .env("OPENAMIKA_PET_ENV_APPLIED", "1");
+    if need_dmabuf {
+        cmd.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+    if need_gdk {
+        cmd.env("GDK_BACKEND", "x11");
+    }
+    let _ = cmd.exec();
+}
+
 fn main() -> ExitCode {
+    #[cfg(all(target_os = "linux", feature = "pet-webview"))]
+    ensure_linux_webview_env();
     let _keep = Path::new(".");
     let cli = Cli::parse();
     run(cli)

@@ -1,90 +1,127 @@
-name: tests
+name: OpenAmika Rust CI
 
-# The offline test suite (README_IF_YOU_ARE_AI_AGENT.md, section 10): no GPU, no models, no keys. Replay tests that
-# need MekaHime's archived corpora skip themselves. -k "not live" deselects every test whose name contains "live" (a
-# substring match): only a test that needs a running stack may be named so (test_live_*; none today), and
-# tests/test_ci_filter.py keeps the word out of every other test name. A push to a ci/linux-* branch runs these
-# suites next to linux-check.yml's whole stack on Linux.
 on:
   push:
-    branches: [main, 'ci/linux-*']
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  browser:
+  rust:
+    name: ${{ matrix.os }} (Pure Rust)
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # 110 tests (the Use page, and the Setup page with the Text her card at five window sizes): about 40 s on a
-    # desktop, besides installing Chromium
-    timeout-minutes: 25
-    defaults:
-      run:
-        working-directory: tests/browser
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install Linux GTK / WebKitGTK headers
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust/*/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Format, Clippy, and Test all Rust crates (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          crates=(
+            po-contract-rs
+            messengers-rs
+            openamika-agents-rs
+            openamika-iot-rs
+            tts-engine-rs
+            vision-rs
+            openamika-pet
+            speech-rs
+            brain-rs
+            scripts-rs
+            app
+          )
+          for crate in "${crates[@]}"; do
+            echo "=== Testing rust/$crate ==="
+            cargo fmt --manifest-path "rust/$crate/Cargo.toml" -- --check
+            cargo clippy --manifest-path "rust/$crate/Cargo.toml" --target-dir rust/target --all-targets -- -D warnings
+            cargo test --manifest-path "rust/$crate/Cargo.toml" --target-dir rust/target
+          done
+          echo "=== Verifying native WebView pet (pet-webview) ==="
+          cargo clippy --manifest-path rust/openamika-pet/Cargo.toml --target-dir rust/target --features pet-webview --all-targets -- -D warnings
+          cargo test --manifest-path rust/openamika-pet/Cargo.toml --target-dir rust/target --features pet-webview
+          cargo check --manifest-path rust/app/Cargo.toml --target-dir rust/target --features pet-webview --all-targets
+
+      - name: Format, Clippy, and Test all Rust crates (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $crates = @(
+            "po-contract-rs",
+            "messengers-rs",
+            "openamika-agents-rs",
+            "openamika-iot-rs",
+            "tts-engine-rs",
+            "vision-rs",
+            "openamika-pet",
+            "speech-rs",
+            "brain-rs",
+            "scripts-rs",
+            "app"
+          )
+          foreach ($crate in $crates) {
+            Write-Host "=== Testing rust/$crate ==="
+            cargo fmt --manifest-path "rust/$crate/Cargo.toml" -- --check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo clippy --manifest-path "rust/$crate/Cargo.toml" --target-dir rust/target --all-targets -- -D warnings
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            cargo test --manifest-path "rust/$crate/Cargo.toml" --target-dir rust/target
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          Write-Host "=== Verifying native WebView2 pet (pet-webview) ==="
+          cargo clippy --manifest-path rust/openamika-pet/Cargo.toml --target-dir rust/target --features pet-webview --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --manifest-path rust/openamika-pet/Cargo.toml --target-dir rust/target --features pet-webview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo check --manifest-path rust/app/Cargo.toml --target-dir rust/target --features pet-webview --all-targets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  ui-and-scripts:
+    name: UI JS & Shell Syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '11.1.0'
-      - run: pnpm install --frozen-lockfile
-      - name: Install Chromium
-        if: runner.os != 'Linux'
-        run: pnpm exec playwright install chromium
-      - name: Install Chromium and system dependencies
-        if: runner.os == 'Linux'
-        run: pnpm exec playwright install --with-deps chromium
-      # tests/browser/package.json: node --test use-page.test.cjs setup-page.test.cjs
-      - run: pnpm test
-
-  offline:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    # about 2,300 tests: some 10 minutes on a Windows desktop (twice what they were before the Discord series), more
-    # on a runner
-    timeout-minutes: 60
-    env:
-      PYTHONUTF8: "1"
-      PYTHONDONTWRITEBYTECODE: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: |
-            brain/requirements.txt
-            requirements-dev.txt
-      - name: Install the brain and test dependencies
-        # requirements-dev.txt brings discord.py, so the tests of her Discord bot run (they skip without it); nothing
-        # connects to Discord, the tests stand in for it
-        run: python -m pip install -r brain/requirements.txt -r requirements-dev.txt
-      - name: Shell scripts (shellcheck, errors only)
-        # a parse error, or a script saved with Windows line endings (SC1017), stops a Linux script before it runs
-        if: runner.os == 'Linux'
+          node-version: '22'
+      - name: Check UI JS syntax, shell scripts, and zero Python files
         run: |
-          command -v shellcheck >/dev/null || { sudo apt-get update && sudo apt-get install -y shellcheck; }
-          shellcheck --version
-          shellcheck --severity=error start_openamika.sh start_openamika_pet.sh stop_openamika.sh update_openamika.sh \
-            scripts/setup_linux.sh scripts/pet_apparmor.sh .github/linux-check/*.sh
-      - name: Offline test suite
-        # On Windows the runner's default TEMP is an 8.3 short path (C:\Users\RUNNER~1\...); the memory store
-        # resolves its folder to the long name, so the tests that compare backup paths need a temp folder without
-        # short names. Setting TEMP/TMP to runner.temp keeps that behavior on Windows and is safe on Linux.
-        # -rs names every skipped test and its reason, --durations=15 the slowest: on each system a test that skips
-        # there, or one that got slow, shows in the log by name (the dots of -q alone do not say which).
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
-        run: python -B -m pytest tests -k "not live" -p no:cacheprovider -q -rs --durations=15
+          set -euo pipefail
+          for f in ui/*.js; do node --check "$f"; done
+          bash -n setup.sh run.sh run_android.sh OpenAmika.command start_openamika.sh start_openamika_pet.sh stop_openamika.sh scripts/setup_android_termux.sh
+          test -z "$(git ls-files '*.py')" || { echo "Error: Python files found in pure-Rust repo"; exit 1; }

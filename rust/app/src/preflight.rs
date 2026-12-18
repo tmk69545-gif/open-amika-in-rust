@@ -517,11 +517,13 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
     } else {
         "disabled (low-RAM text + Live2D mode)".to_string()
     };
-    let asr_on = settings
-        .as_ref()
-        .and_then(|s| s.pointer("/services/asr/enabled"))
-        .and_then(Value::as_bool)
-        == Some(true)
+    let native_groq_asr = crate::orchestrator::detect_groq_asr(root).is_some();
+    let asr_on = native_groq_asr
+        || settings
+            .as_ref()
+            .and_then(|s| s.pointer("/services/asr/enabled"))
+            .and_then(Value::as_bool)
+            == Some(true)
         || settings
             .as_ref()
             .and_then(|s| s.get("asr_url"))
@@ -530,8 +532,10 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
     report.add(
         "ok",
         "ASR (mic)",
-        if asr_on {
-            "enabled (SenseVoiceSmall :8012)"
+        if native_groq_asr {
+            "enabled (Groq whisper-large-v3-turbo · pure Rust)"
+        } else if asr_on {
+            "enabled (:8012)"
         } else {
             "disabled (text chat only)"
         },

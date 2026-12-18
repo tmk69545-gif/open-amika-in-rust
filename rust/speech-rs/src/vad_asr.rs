@@ -99,6 +99,123 @@ pub struct HttpAsrBackend {
     client: Client,
 }
 
+const COMPAT_ASR_HALLUCINATIONS: &[&str] = &[
+    "thank you",
+    "thank you.",
+    "thanks for watching",
+    "thanks for watching.",
+    "you",
+    "you.",
+    "bye",
+    "bye.",
+    "subtitles by the amara.org community",
+];
+
+fn sample_rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
+    (sum_sq / samples.len() as f32).sqrt()
+}
+
+pub fn filter_compat_asr_text(raw_text: &str, rms: f32) -> String {
+    let cleaned = strip_sensevoice_tags(raw_text.trim());
+    if rms < 0.011
+        && COMPAT_ASR_HALLUCINATIONS
+            .iter()
+            .any(|h| cleaned.eq_ignore_ascii_case(h))
+    {
+        return String::new();
+    }
+    cleaned
+}
+
+/// Pure-Rust OpenAI-compatible / Groq Whisper ASR backend (`whisper-large-v3-turbo`).
+pub struct OpenAiCompatAsrBackend {
+    pub endpoint_url: String,
+    pub model: String,
+    api_key: String,
+    client: Client,
+}
+
+impl OpenAiCompatAsrBackend {
+    pub fn new(base_url: &str, api_key: &str, model: Option<&str>) -> Result<Self, String> {
+        let key = api_key.trim();
+        if key.is_empty() {
+            return Err("empty API key for OpenAI-compatible ASR".into());
+        }
+        let base = base_url.trim().trim_end_matches('/');
+        if base.is_empty() {
+            return Err("empty base_url for OpenAI-compatible ASR".into());
+        }
+        let endpoint_url = if base.ends_with("/audio/transcriptions") {
+            base.to_string()
+        } else {
+            format!("{base}/audio/transcriptions")
+        };
+        let model = model
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or("whisper-large-v3-turbo")
+            .to_string();
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            endpoint_url,
+            model,
+            api_key: key.to_string(),
+            client,
+        })
+    }
+}
+
+impl AsrBackend for OpenAiCompatAsrBackend {
+    fn transcribe<'a>(&'a self, audio_16k: &'a [f32], lang: &'a str) -> AsrFuture<'a> {
+        Box::pin(async move {
+            let rms = sample_rms(audio_16k);
+            if audio_16k.is_empty() || rms < 0.003 {
+                return Ok((String::new(), String::new()));
+            }
+            let wav = encode_pcm16_wav(audio_16k, TARGET_FS)?;
+            let part = reqwest::multipart::Part::bytes(wav)
+                .file_name("audio.wav")
+                .mime_str("audio/wav")
+                .map_err(|e| e.to_string())?;
+            let mut form = reqwest::multipart::Form::new()
+                .part("file", part)
+                .text("model", self.model.clone())
+                .text("response_format", "json")
+                .text("temperature", "0")
+                .text("prompt", "Amika.");
+            let norm_lang = lang.trim().to_ascii_lowercase();
+            if !matches!(norm_lang.as_str(), "" | "auto" | "mixed") {
+                form = form.text("language", norm_lang);
+            }
+            let resp = self
+                .client
+                .post(&self.endpoint_url)
+                .bearer_auth(&self.api_key)
+                .multipart(form)
+                .send()
+                .await
+                .map_err(|e| format!("compat asr request: {e}"))?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let snippet = resp.text().await.unwrap_or_default();
+                let short: String = snippet.chars().take(180).collect();
+                return Err(format!("compat asr HTTP {status}: {short}"));
+            }
+            let val: Value = resp.json().await.map_err(|e| e.to_string())?;
+            let text = val.get("text").and_then(Value::as_str).unwrap_or("");
+            let cleaned = filter_compat_asr_text(text, rms);
+            Ok((cleaned.clone(), cleaned))
+        })
+    }
+}
+
 impl HttpAsrBackend {
     pub fn new(endpoint_url: impl Into<String>) -> Result<Self, String> {
         let client = Client::builder()
@@ -603,5 +720,23 @@ mod tests {
             p_voice = vad.speech_prob(&voice);
         }
         assert!(p_voice >= 0.6);
+    }
+
+    #[test]
+    fn compat_asr_filters_silence_hallucinations() {
+        assert_eq!(filter_compat_asr_text("Thank you.", 0.005), "");
+        assert_eq!(filter_compat_asr_text("Thank you.", 0.05), "Thank you.");
+        assert_eq!(
+            filter_compat_asr_text("  Namaste Amika  ", 0.004),
+            "Namaste Amika"
+        );
+        let backend =
+            OpenAiCompatAsrBackend::new("https://api.groq.com/openai/v1/", "gsk_test", None)
+                .expect("valid backend");
+        assert_eq!(
+            backend.endpoint_url,
+            "https://api.groq.com/openai/v1/audio/transcriptions"
+        );
+        assert_eq!(backend.model, "whisper-large-v3-turbo");
     }
 }

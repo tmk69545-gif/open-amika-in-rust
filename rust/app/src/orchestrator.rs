@@ -22,7 +22,9 @@ use openamika_pet::geometry::{chat_url, pet_url};
 use openamika_pet::ipc::{InstanceGuard, instance_name};
 use openamika_pet::window::{open_url_in_browser, run_browser_pet};
 use openamika_speech::server::{SpeechPaths, SpeechState, serve as serve_speech};
-use openamika_speech::vad_asr::{AsrBackend, HttpAsrBackend, IdleAsrBackend};
+use openamika_speech::vad_asr::{
+    AsrBackend, HttpAsrBackend, IdleAsrBackend, OpenAiCompatAsrBackend,
+};
 use openamika_vision::backend::{
     DisabledVisionBackend, OllamaVisionBackend, OpenAiVisionBackend, VisionBackend,
 };
@@ -158,6 +160,39 @@ fn parse_service_cmd(root: &Path, cfg: &Value) -> Vec<String> {
     cmd
 }
 
+pub(crate) fn detect_groq_asr(root: &Path) -> Option<(String, String)> {
+    let api_key = std::env::var("OPENAI_COMPAT_API_KEY")
+        .ok()
+        .map(|s| s.trim().trim_matches(['"', '\'']).to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            read_env_var(&root.join("brain").join(".env"), "OPENAI_COMPAT_API_KEY")
+                .map(|s| s.trim().trim_matches(['"', '\'']).to_string())
+                .filter(|s| !s.is_empty())
+        })?;
+    let cfg = read_json::<Value>(&root.join("config").join("openai_compat.json"))
+        .unwrap_or_else(|_| json!({}));
+    let base_raw = cfg
+        .get("base_url")
+        .or_else(|| cfg.get("key_base_url"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://api.groq.com/openai/v1");
+    let base = compat_base_url(Some(base_raw)).ok()?;
+    if base.to_ascii_lowercase().contains("groq.com") || api_key.starts_with("gsk_") {
+        Some((api_key, base))
+    } else {
+        None
+    }
+}
+
+fn missing_python_script_arg(root: &Path, cmd: &[String]) -> bool {
+    cmd.iter()
+        .skip(1)
+        .any(|arg| arg.ends_with(".py") && !Path::new(arg).is_file() && !root.join(arg).is_file())
+}
+
 async fn spawn_external_helpers(
     root: &Path,
     settings: Option<&Value>,
@@ -185,6 +220,9 @@ async fn spawn_external_helpers(
             }
             let cmd = parse_service_cmd(root, cfg);
             if matches!(name.as_str(), "tts" | "asr") {
+                if name == "asr" && detect_groq_asr(root).is_some() {
+                    continue;
+                }
                 if let Some(health_url) = cfg
                     .get("health")
                     .and_then(Value::as_str)
@@ -196,7 +234,10 @@ async fn spawn_external_helpers(
                     }
                     continue;
                 }
-                if cmd.is_empty() || !program_runnable(&cmd[0]) {
+                if cmd.is_empty()
+                    || !program_runnable(&cmd[0])
+                    || missing_python_script_arg(root, &cmd)
+                {
                     continue;
                 }
                 if name == "tts" {
@@ -476,19 +517,34 @@ fn open_ui(root: &Path, chat_port: u16, pet: bool, force_guide: bool) {
         let name = instance_name(&root_buf);
         let parent_pid = std::process::id();
         if let Some(pet_exe) = sibling_pet_exe(root) {
-            let _ = Command::new(pet_exe)
-                .args([
-                    "--root",
-                    &root_buf.to_string_lossy(),
-                    "--url",
-                    &base,
-                    "--close-with",
-                    &parent_pid.to_string(),
-                ])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::inherit())
-                .spawn();
+            let mut cmd = Command::new(pet_exe);
+            cmd.args([
+                "--root",
+                &root_buf.to_string_lossy(),
+                "--url",
+                &base,
+                "--close-with",
+                &parent_pid.to_string(),
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+            #[cfg(target_os = "linux")]
+            {
+                if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+                    cmd.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+                }
+                if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+                    && std::env::var_os("GDK_BACKEND").is_none()
+                {
+                    cmd.env("GDK_BACKEND", "x11");
+                }
+            }
+            if let Ok(mut child) = cmd.spawn() {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
             return;
         }
         std::thread::spawn(move || match InstanceGuard::claim(&root_buf, &name) {
@@ -716,6 +772,7 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
         ));
     }
 
+    let native_groq_asr = detect_groq_asr(&root);
     let asr_url = std::env::var("AMIKA_ASR_URL").ok().or_else(|| {
         settings
             .as_ref()
@@ -723,15 +780,25 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
             .and_then(Value::as_str)
             .map(str::to_string)
     });
-    let asr: Arc<dyn AsrBackend> = match asr_url.as_deref() {
-        Some(u) if !u.trim().is_empty() => match HttpAsrBackend::new(u) {
+    let asr: Arc<dyn AsrBackend> = if let Some((ref key, ref base)) = native_groq_asr {
+        match OpenAiCompatAsrBackend::new(base, key, Some("whisper-large-v3-turbo")) {
             Ok(b) => Arc::new(b),
             Err(err) => {
-                eprintln!("[speech] invalid ASR url {u}: {err}");
+                eprintln!("[speech] invalid Groq ASR config: {err}");
                 Arc::new(IdleAsrBackend)
             }
-        },
-        _ => Arc::new(IdleAsrBackend),
+        }
+    } else {
+        match asr_url.as_deref() {
+            Some(u) if !u.trim().is_empty() => match HttpAsrBackend::new(u) {
+                Ok(b) => Arc::new(b),
+                Err(err) => {
+                    eprintln!("[speech] invalid ASR url {u}: {err}");
+                    Arc::new(IdleAsrBackend)
+                }
+            },
+            _ => Arc::new(IdleAsrBackend),
+        }
     };
 
     let pet_exe = sibling_pet_exe(&root);
@@ -813,7 +880,9 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
             println!("  tts        : active http://127.0.0.1:{tp}");
         }
     }
-    if let Some(ref u) = asr_url
+    if native_groq_asr.is_some() {
+        println!("  asr (mic)  : ready  Groq whisper-large-v3-turbo (pure Rust)");
+    } else if let Some(ref u) = asr_url
         && !u.trim().is_empty()
     {
         let asr_ready = poll_health(

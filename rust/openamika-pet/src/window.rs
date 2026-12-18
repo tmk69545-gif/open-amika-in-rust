@@ -192,14 +192,14 @@ pub fn run_pet_window(
             close_with_pid,
             guard,
         ) {
-            Ok(()) => return Ok(()),
+            Ok(()) => Ok(()),
             Err(err) => {
                 eprintln!(
                     "[pet-webview] native transparent WebView failed ({err}); falling back to browser"
                 );
                 let guard = InstanceGuard::claim(root, name)?
                     .ok_or_else(|| "pet instance already running".to_string())?;
-                return run_browser_pet(root, name, base_url, target_url, close_with_pid, guard);
+                run_browser_pet(root, name, base_url, target_url, close_with_pid, guard)
             }
         }
     }

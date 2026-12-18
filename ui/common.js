@@ -225,7 +225,7 @@
       const memory = s.memory || {};
       if (memory.degraded) add("warn", "Memory", "running degraded — see Setup → System health");
       else add("ok", "Memory", (memory.events != null ? memory.events + " conversations" : "ready"));
-    } catch (error) { add("err", "Brain", "not answering — is the brain running? (launch.py)"); }
+    } catch (error) { add("err", "Brain", "not answering — is OpenAmika running? (./run.sh)"); }
     // her brain's provider per role: a cloud role needs the OpenRouter key; a local role needs Ollama up
     let usesCloud = true, usesOllama = false, usesCompat = false, localModels = [];
     try {
@@ -281,14 +281,14 @@
     try {
       const p = await getJSON("/api/tts_probe");
       add(p.ok ? "ok" : "err", "TTS (her voice)", p.ok ? p.url : "unreachable at " + p.url +
-        " — not installed (envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py) or not running yet (~20 s after a start); see logs/tts.log");
+        " — configure free Colab GPU voice in /guide or disable TTS in Setup");
     } catch (_) { add("err", "TTS (her voice)", "probe failed"); }
     // her Live2D model: the Use page's stage needs one; scripts/setup_tts.py installs hers together with her voice
     try {
       const a = await getJSON("/api/avatar/models");
       const mine = (a.models || []).filter((m) => m.role !== "agent");
       add(mine.length ? "ok" : "err", "Live2D model", mine.length ? mine.map((m) => m.name).join(", ")
-        : "none in avatar/models/ — run envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py (her voice and Live2D model), then reload");
+        : "none in avatar/models/ — run ./setup.sh (or openamika-scripts setup-tts --assets-only), then reload");
     } catch (_) { add("err", "Live2D model", "model list unavailable"); }
     // the launcher's pre-flight: whatever was not green when the stack started
     try {

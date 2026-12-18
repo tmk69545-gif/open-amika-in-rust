@@ -1052,8 +1052,22 @@ async fn post_pet_open(
         }
         None => {}
     }
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            cmd.env("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
+            && std::env::var_os("GDK_BACKEND").is_none()
+        {
+            cmd.env("GDK_BACKEND", "x11");
+        }
+    }
     match cmd.spawn() {
-        Ok(_) => {
+        Ok(mut child) => {
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+            });
             for _ in 0..25 {
                 if openamika_pet::ipc::is_running(&st.paths.root, &pet_name) {
                     break;

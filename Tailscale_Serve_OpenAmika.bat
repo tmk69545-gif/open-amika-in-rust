@@ -27,7 +27,7 @@ if /i "%~1"=="off" (
   exit /b 0
 )
 
-rem Her pages answer her Tailscale name only on a port other than her chat port (speech/local_guard.py).
+rem Her pages answer her Tailscale name only on a port other than her chat port (openamika-speech guard).
 if "%CHAT%"=="%SERVE_PORT%" (
   echo Her chat port is %CHAT%, the port this mapping would use as well. OpenAmika answers her Tailscale name only
   echo on a port other than her chat port: change SERVE_PORT in this file, or chat_port in settings.json, then run
