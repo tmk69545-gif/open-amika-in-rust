@@ -10,7 +10,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 use openamika_brain::memory::{atomic_write_json, read_json};
 use serde::{Deserialize, Serialize};
@@ -243,7 +245,7 @@ fn owned_legacy_or_rust(root: &Path, procs: &[ProcEntry]) -> BTreeMap<u32, Strin
 pub fn check_is_running(root: &Path) -> Result<Option<String>, String> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
-        return check_is_running_from_record(root);
+        check_is_running_from_record(root)
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
@@ -406,7 +408,7 @@ pub fn kill_tree_safe(pid: u32, group: bool, start_ticks: u64, timeout: Duration
 pub fn stop_stack(root: &Path) -> Result<BTreeMap<u32, String>, String> {
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
-        return stop_from_record(root);
+        stop_from_record(root)
     }
     #[cfg(any(target_os = "linux", target_os = "android"))]
     {
