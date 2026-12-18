@@ -110,17 +110,31 @@ git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amik
   *(Or in Git Bash run `./setup.sh --auto` directly.)*
 - **Run anytime:** Double-click **`Start_OpenAmika.bat`** · **`Start_OpenAmika_Pet.bat`** (WebView2 transparent Desktop Pet) · **`Stop_OpenAmika.bat`**
 
-### Android (Termux Standalone — 1 Command All Local Setup)
+### Android (Termux Standalone — Pre-Compiled OR Compile on Phone)
 1. Install **Termux** from [F-Droid](https://f-droid.org/en/packages/com.termux/) or [GitHub Releases](https://github.com/termux/termux-app/releases) *(do not use the deprecated Google Play Store build)* and **Chrome for Android**.
-2. Paste this single command inside Termux (automatically installs `rust`, `clang`, `cmake`, `ffmpeg`, `tur-repo` + `ollama`, starts `ollama serve` with `termux-wake-lock`, downloads `qwen2.5:1.5b`/`3b`, Live2D, and starts OpenAmika):
-   ```bash
-   pkg update -y && pkg install -y git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
-   ```
-- **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + wake-lock), then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
+2. Choose **Pre-compiled** (fast ~15 MB download, no Rust compiler needed) **or Compile on Phone** (`cargo build --release`):
+   - **Option A — Automatic 1-Command Setup (uses pre-compiled ARM64 binary if available, else compiles automatically + installs `tur-repo` `ollama`, `qwen2.5:1.5b`/`3b`, and Live2D):**
+     ```bash
+     pkg update -y && pkg install -y git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
+     ```
+   - **Option B — Force Pre-Compiled Only (`--prebuilt`):**
+     ```bash
+     bash setup.sh --prebuilt --auto
+     ```
+   - **Option C — Compile Directly on Phone (`--source`):**
+     ```bash
+     bash setup.sh --source --auto
+     ```
+   *(Running `bash setup.sh` without `--auto` also asks interactively `[1] Pre-compiled` vs `[2] Compile on phone`.)*
+- **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + `termux-wake-lock`), then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
+
+### Desktop Pre-Compiled Option (Linux / macOS / Windows)
+- **Linux x86_64 / macOS Apple Silicon (`arm64`):** pass `--prebuilt --auto` (`./setup.sh --prebuilt --auto`) to skip installing Rust & build headers.
+- **Windows x86_64:** pass `-Prebuilt -Auto` (`.\Setup_OpenAmika.bat -Prebuilt -Auto`) to skip Visual Studio C++ Build Tools & Rustup.
 
 ### Update an Existing Installation
-- **Linux / macOS / Android:** `git pull && ./setup.sh --rebuild`
-- **Windows:** `git pull && .\Setup_OpenAmika.bat -Rebuild`
+- **Pre-compiled (Android / Desktop):** `git pull && ./setup.sh --prebuilt` *(Windows: `git pull && .\Setup_OpenAmika.bat -Prebuilt`)*
+- **From Source:** `git pull && ./setup.sh --rebuild` *(Windows: `git pull && .\Setup_OpenAmika.bat -Rebuild`)*
 
 > **Remote Android / Mobile Access (Running Server on PC/Mac):**
 > Run OpenAmika on your Windows/Linux/Mac computer and use [Tailscale Serve](Tailscale_Serve_OpenAmika.bat) (`https://...ts.net`) or set `OPENAMIKA_ALLOWED_HOSTS`, then open the HTTPS URL in Chrome on Android for full voice + webcam access anywhere.
