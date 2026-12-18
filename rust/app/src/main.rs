@@ -75,6 +75,11 @@ enum Cmd {
         wizard: bool,
         #[arg(
             long,
+            help = "Automatically install all local defaults (Ollama, RAM-matched Qwen, Live2D)"
+        )]
+        auto: bool,
+        #[arg(
+            long,
             help = "Auto-accept MekaHime personal 18+ hobby license for Live2D assets"
         )]
         accept_voice_license: bool,
@@ -187,11 +192,14 @@ async fn run(cli: Cli) -> ExitCode {
     if let Some(Cmd::Setup {
         force,
         wizard,
+        auto,
         accept_voice_license,
     }) = cli.cmd
     {
-        if wizard {
-            return match run_setup_wizard(&root, force || cli.force, accept_voice_license).await {
+        if wizard || auto {
+            return match run_setup_wizard(&root, force || cli.force, accept_voice_license, auto)
+                .await
+            {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(err) => {
                     eprintln!("Setup failed: {err}");

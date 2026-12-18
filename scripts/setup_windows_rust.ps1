@@ -2,6 +2,7 @@
 # Checks/installs Git, Rust, Edge WebView2, builds pure-Rust binaries (with transparent WebView2 Pet),
 # and launches the interactive Rust wizard (Live2D avatar, Ollama/Qwen download, free APIs & Colab voice).
 param(
+    [switch]$Auto,
     [switch]$Rebuild,
     [switch]$NoLaunch,
     [switch]$NoWizard,
@@ -27,8 +28,12 @@ function Ensure-CommandWinget($Cmd, $WingetId, $Label, $FallbackUrl) {
     Write-Host "  Missing prerequisite: $Label"
     $HasWinget = [bool](Get-Command winget -ErrorAction SilentlyContinue)
     if ($HasWinget) {
-        $Ans = Read-Host "  Install $Label via winget automatically? [Y/n]"
-        if ([string]::IsNullOrWhiteSpace($Ans) -or $Ans -match "^[Yy]") {
+        $DoInstall = $Auto
+        if (-not $DoInstall) {
+            $Ans = Read-Host "  Install $Label via winget automatically? [Y/n]"
+            $DoInstall = [string]::IsNullOrWhiteSpace($Ans) -or $Ans -match "^[Yy]"
+        }
+        if ($DoInstall) {
             winget install --id $WingetId -e --accept-source-agreements --accept-package-agreements
             $env:Path = [System.Environment]::GetEnvironmentVariable("Path", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("Path", "User")
             if (Get-Command $Cmd -ErrorAction SilentlyContinue) { return $true }
@@ -43,8 +48,12 @@ Ensure-CommandWinget "cargo" "Rustlang.Rustup" "Rust Toolchain (rustup)" "https:
 
 # Optional ffmpeg for native webcam capture fallback
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -and (Get-Command winget -ErrorAction SilentlyContinue)) {
-    $AnsFf = Read-Host "Install optional ffmpeg via winget (for webcam fallback)? [y/N]"
-    if ($AnsFf -match "^[Yy]") {
+    $InstallFf = $Auto
+    if (-not $InstallFf) {
+        $AnsFf = Read-Host "Install optional ffmpeg via winget (for webcam fallback)? [y/N]"
+        $InstallFf = $AnsFf -match "^[Yy]"
+    }
+    if ($InstallFf) {
         winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
     }
 }
@@ -66,7 +75,7 @@ if ($Rebuild -or -not (Test-Path $AppExe) -or -not (Test-Path $PetExe) -or -not 
 }
 
 Write-Host "[2/2] Running OpenAmika pure-Rust setup wizard..."
-if ($NoWizard) {
+if ($NoWizard -and -not $Auto) {
     & $AppExe --root $Root setup
     if ($AcceptVoiceLicense) {
         & $ScriptsExe setup-tts --root $Root --assets-only --accept-voice-license
@@ -74,13 +83,18 @@ if ($NoWizard) {
     & $AppExe --root $Root --check
 } else {
     $WizArgs = @("--root", $Root, "setup", "--wizard")
+    if ($Auto) { $WizArgs += "--auto" }
     if ($AcceptVoiceLicense) { $WizArgs += "--accept-voice-license" }
     & $AppExe @WizArgs
 }
 
 if (-not $NoLaunch) {
-    $LaunchAns = Read-Host "Launch OpenAmika right now? [Y/n]"
-    if ([string]::IsNullOrWhiteSpace($LaunchAns) -or $LaunchAns -match "^[Yy]") {
+    $DoLaunch = $Auto
+    if (-not $DoLaunch) {
+        $LaunchAns = Read-Host "Launch OpenAmika right now? [Y/n]"
+        $DoLaunch = [string]::IsNullOrWhiteSpace($LaunchAns) -or $LaunchAns -match "^[Yy]"
+    }
+    if ($DoLaunch) {
         & $AppExe --root $Root --guide
     }
 }

@@ -46,7 +46,24 @@ esac
 
 if [[ ! -x "$rs_bin" || ! -f "$root/settings.json" ]]; then
   echo "First-time environment detected — running setup.sh..."
-  "$root/setup.sh" --no-launch
+  "$root/setup.sh" --auto --no-launch
+fi
+
+if [[ -f "$root/config/llm_roles.json" ]] && grep -q '"ollama:' "$root/config/llm_roles.json"; then
+  ollama_cmd=$(command -v ollama 2>/dev/null || true)
+  if [[ -z "$ollama_cmd" ]]; then
+    for cand in /opt/homebrew/bin/ollama /usr/local/bin/ollama /data/data/com.termux/files/usr/bin/ollama; do
+      [[ -x "$cand" ]] && ollama_cmd="$cand" && break
+    done
+  fi
+  if [[ -n "$ollama_cmd" ]] && ! curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+    mkdir -p "$root/logs"
+    nohup "$ollama_cmd" serve >"$root/logs/ollama.log" 2>&1 </dev/null &
+    for _ in $(seq 1 20); do
+      curl -sf http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break
+      sleep 0.5
+    done
+  fi
 fi
 
 exec "$rs_bin" --root "$root" "$@"

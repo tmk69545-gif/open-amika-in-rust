@@ -14,10 +14,12 @@ ACCEPT_LICENSE=0
 CHECK_ONLY=0
 NO_WIZARD=0
 AUTO_DEPS=0
+AUTO_LOCAL=0
 RUN_EXTRA_ARGS=()
 
 for arg in "$@"; do
   case "$arg" in
+    --auto) AUTO_LOCAL=1; AUTO_DEPS=1 ;;
     --no-launch) NO_LAUNCH=1 ;;
     --rebuild) REBUILD=1 ;;
     --accept-voice-license) ACCEPT_LICENSE=1 ;;
@@ -30,8 +32,9 @@ for arg in "$@"; do
 OpenAmika — All-in-One Pure-Rust Setup (Linux / macOS / Android Termux / Git Bash)
 
 Usage: ./setup.sh [OPTIONS]
+  --auto                  One-command automatic local setup (OS deps + Rust + Ollama + Qwen)
+  --accept-voice-license  Download Live2D avatar automatically (MekaHime 18+ personal license)
   --rebuild               Force rebuild pure-Rust release binaries
-  --accept-voice-license  Download Live2D avatar non-interactively (MekaHime 18+ hobby license)
   --auto-deps             Auto-install missing OS build dependencies without prompting
   --no-wizard             Skip interactive Ollama/Qwen/API setup wizard
   --no-launch             Finish setup without starting OpenAmika UI
@@ -112,13 +115,17 @@ install_os_prerequisites() {
   case "$PLATFORM" in
     android)
       if command -v pkg >/dev/null 2>&1; then
+        termux-wake-lock 2>/dev/null || true
         local missing=0
-        for cmd in cargo clang pkg-config ffmpeg git; do
+        for cmd in cargo clang cmake pkg-config ffmpeg git ollama; do
           command -v "$cmd" >/dev/null 2>&1 || missing=1
         done
-        if (( missing == 1 )) && ask_yes_default "  Install Termux packages (rust, git, clang, pkg-config, openssl, ffmpeg, termux-api)? [Y/n] "; then
+        if (( missing == 1 )) && ask_yes_default "  Install Termux packages (rust, git, clang, cmake, openssl, ffmpeg, termux-api, ollama)? [Y/n] "; then
           pkg update -y || true
-          pkg install -y rust git clang pkg-config openssl ffmpeg termux-api || true
+          pkg install -y rust git clang cmake make pkg-config openssl ffmpeg termux-api || true
+          if ! command -v ollama >/dev/null 2>&1; then
+            pkg install -y ollama || { pkg install -y tur-repo && pkg update -y && pkg install -y ollama; } || true
+          fi
         fi
       fi
       ;;
@@ -230,8 +237,9 @@ EOF
   fi
 fi
 
-if (( NO_WIZARD == 0 )) && [[ -t 0 ]]; then
+if (( AUTO_LOCAL == 1 )) || { (( NO_WIZARD == 0 )) && [[ -t 0 ]]; }; then
   wizard_args=(--root "$root" setup --wizard)
+  (( AUTO_LOCAL == 1 )) && wizard_args+=(--auto)
   (( ACCEPT_LICENSE == 1 )) && wizard_args+=(--accept-voice-license)
   "$rs_bin" "${wizard_args[@]}"
 else

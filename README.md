@@ -68,58 +68,55 @@
 
 ## Install & Setup Commands (All Devices)
 
-One unified pure-Rust wizard (`openamika setup --wizard`) runs on every platform and **step by step**:
-1. Checks & installs OS build dependencies (`Rust`, `ffmpeg`, `WebKitGTK` / `WebView2` / `Xcode CLT` / `Termux` pkgs)
-2. Compiles low-RAM pure-Rust binaries (`~31 MiB RSS`)
-3. Downloads **Amika's Live2D model (~90 MB)** (with personal 18+ license confirmation)
-4. Installs **Ollama** (optional) and lets you pick & download a **Qwen model** (`qwen2.5:3b`, `qwen2.5:7b`, `qwen2.5:1.5b`, or `gemma3:27b`)
-5. Guides you step by step through **Free Cloud API keys** (`Groq`, `Gemini`, `OpenRouter`) & **Colab GPU Voice URL**, then runs pre-flight checks!
+One command (`--auto`) automatically sets up **all local components** on every platform: OS build tools + `Rust`, pure-Rust release binaries (`~31 MiB RSS`), `Ollama` (with Termux `tur-repo` on Android), auto-downloads your RAM-matched `Qwen` model (`qwen2.5:1.5b` on 4–6 GB phones/PCs, `qwen2.5:3b` on 8–16 GB, `qwen2.5:7b` on 24+ GB), local `bge-m3-d768` embedder, and Amika's ~90 MB Live2D avatar.
+
+> **Interactive Cloud Keys / 18+ License note:** Pass `--accept-voice-license` (`-AcceptVoiceLicense` on Windows) for completely unattended Live2D download if you accept [MekaHime's 18+ personal hobby license](https://huggingface.co/MekaHime/MekaHime_Amika/blob/main/LICENSE). Or omit `--auto` (`./setup.sh`) to walk through Groq / Gemini / OpenRouter / Colab GPU Voice step by step.
 
 ### Linux (Ubuntu / Debian / Mint / Pop!_OS)
 ```bash
 sudo apt update && sudo apt install -y git curl build-essential pkg-config libssl-dev ffmpeg libwebkit2gtk-4.1-dev libgtk-3-dev
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --auto
 ```
 - **Run anytime:** `./run.sh` (`/guide` on first launch, `/use` afterwards) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop` · desktop shortcut `OpenAmika.desktop`
 
 ### Linux (Arch / Manjaro / EndeavourOS)
 ```bash
 sudo pacman -S --needed git base-devel openssl pkgconf curl ffmpeg webkit2gtk-4.1 gtk3
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --auto
 ```
 
 ### Linux (Fedora / RHEL)
 ```bash
 sudo dnf install -y git gcc gcc-c++ make pkg-config openssl-devel curl ffmpeg webkit2gtk4.1-devel gtk3-devel
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --auto
 ```
 
 ### macOS (Intel & Apple Silicon M1–M4)
 ```bash
 xcode-select --install 2>/dev/null || true
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --auto
 ```
 - **Run anytime:** `./run.sh` · `./run.sh --pet` (native WKWebView transparent Desktop Pet) · `./run.sh --stop` · or double-click **`OpenAmika.command`** in Finder
 
 ### Windows 10 / 11
-- **PowerShell (auto-installs Git if needed, then runs [Setup_OpenAmika.bat](Setup_OpenAmika.bat)):**
+- **PowerShell (auto-installs Git if needed + builds WebView2 Pet + Ollama + Qwen + Live2D):**
   ```powershell
-  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") }; git clone https://github.com/tmk69545-gif/open-amika-in-rust.git; cd open-amika-in-rust; .\Setup_OpenAmika.bat
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") }; git clone https://github.com/tmk69545-gif/open-amika-in-rust.git; cd open-amika-in-rust; .\Setup_OpenAmika.bat -Auto
   ```
 - **Command Prompt (`cmd`) / Git Bash:**
   ```bat
-  git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && Setup_OpenAmika.bat
+  git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && Setup_OpenAmika.bat -Auto
   ```
-  *(Or in Git Bash run `./setup.sh` directly.)*
+  *(Or in Git Bash run `./setup.sh --auto` directly.)*
 - **Run anytime:** Double-click **`Start_OpenAmika.bat`** · **`Start_OpenAmika_Pet.bat`** (WebView2 transparent Desktop Pet) · **`Stop_OpenAmika.bat`**
 
-### Android (Termux Standalone)
-1. Install **Termux** ([GitHub Releases](https://github.com/termux/termux-app/releases) / F-Droid) and **Chrome for Android**.
-2. Paste inside Termux:
+### Android (Termux Standalone — 1 Command All Local Setup)
+1. Install **Termux** from [F-Droid](https://f-droid.org/en/packages/com.termux/) or [GitHub Releases](https://github.com/termux/termux-app/releases) *(do not use the deprecated Google Play Store build)* and **Chrome for Android**.
+2. Paste this single command inside Termux (automatically installs `rust`, `clang`, `cmake`, `ffmpeg`, `tur-repo` + `ollama`, starts `ollama serve` with `termux-wake-lock`, downloads `qwen2.5:1.5b`/`3b`, Live2D, and starts OpenAmika):
    ```bash
-   pkg update -y && pkg install -y git && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh
+   pkg update -y && pkg install -y git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
    ```
-- **Run anytime:** `bash run_android.sh`, then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
+- **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + wake-lock), then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
 
 ### Update an Existing Installation
 - **Linux / macOS / Android:** `git pull && ./setup.sh --rebuild`
