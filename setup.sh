@@ -115,6 +115,15 @@ ensure_rust_toolchain() {
   fi
 }
 
+termux_sync_and_install() {
+  pkg update -y || true
+  DEBIAN_FRONTEND=noninteractive apt-get full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" || yes | pkg upgrade -y || true
+  pkg install -y openssl "$@" || true
+  if ! command -v ollama >/dev/null 2>&1; then
+    pkg install -y ollama || { pkg install -y tur-repo && pkg update -y && pkg install -y ollama; } || true
+  fi
+}
+
 install_os_prerequisites() {
   echo "[1/5] Checking OS build & media prerequisites (${PLATFORM})..."
   case "$PLATFORM" in
@@ -126,17 +135,13 @@ install_os_prerequisites() {
           command -v "$cmd" >/dev/null 2>&1 || missing=1
         done
         if (( missing == 1 )) && ask_yes_default "  Install Termux packages (rust, git, clang, cmake, openssl, ffmpeg, termux-api, ollama)? [Y/n] "; then
-          pkg update -y || true
-          pkg install -y rust git clang cmake make pkg-config openssl ffmpeg termux-api || true
-          if ! command -v ollama >/dev/null 2>&1; then
-            pkg install -y ollama || { pkg install -y tur-repo && pkg update -y && pkg install -y ollama; } || true
-          fi
+          termux_sync_and_install rust git clang cmake make pkg-config ffmpeg termux-api
         fi
       fi
       ;;
     macos)
       if ! xcode-select -p >/dev/null 2>&1; then
-        echo "  Xcode Command Line Tools required (`xcode-select --install`)."
+        echo '  Xcode Command Line Tools required (xcode-select --install).'
         xcode-select --install || true
       fi
       if command -v brew >/dev/null 2>&1 && ! command -v ffmpeg >/dev/null 2>&1; then
@@ -188,12 +193,8 @@ install_android_runtime_only() {
     for cmd in curl tar git ffmpeg ollama; do
       command -v "$cmd" >/dev/null 2>&1 || need=1
     done
-    if (( need == 1 )) && ask_yes_default "  Install lightweight Termux runtime packages (git, curl, tar, ffmpeg, termux-api, ollama)? [Y/n] "; then
-      pkg update -y || true
-      pkg install -y git curl tar ffmpeg termux-api || true
-      if ! command -v ollama >/dev/null 2>&1; then
-        pkg install -y ollama || { pkg install -y tur-repo && pkg update -y && pkg install -y ollama; } || true
-      fi
+    if (( need == 1 )) && ask_yes_default "  Install lightweight Termux runtime packages (openssl, git, curl, tar, ffmpeg, termux-api, ollama)? [Y/n] "; then
+      termux_sync_and_install git curl tar ffmpeg termux-api
     fi
   fi
 }

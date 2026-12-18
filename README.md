@@ -113,9 +113,9 @@ git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amik
 ### Android (Termux Standalone — Pre-Compiled OR Compile on Phone)
 1. Install **Termux** from [F-Droid](https://f-droid.org/en/packages/com.termux/) or [GitHub Releases](https://github.com/termux/termux-app/releases) *(do not use the deprecated Google Play Store build)* and **Chrome for Android**.
 2. Choose **Pre-compiled** (fast ~15 MB download, no Rust compiler needed) **or Compile on Phone** (`cargo build --release`):
-   - **Option A — Automatic 1-Command Setup (uses pre-compiled ARM64 binary if available, else compiles automatically + installs `tur-repo` `ollama`, `qwen2.5:1.5b`/`3b`, and Live2D):**
+   - **Option A — Automatic 1-Command Setup (upgrades Termux `openssl` / `libcrypto` so `git` works cleanly, downloads pre-compiled ARM64 binary if available, installs `tur-repo` `ollama`, `qwen2.5:1.5b`/`3b`, and Live2D):**
      ```bash
-     pkg update -y && pkg install -y git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
+     pkg update -y && apt full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y openssl git tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --auto
      ```
    - **Option B — Force Pre-Compiled Only (`--prebuilt`):**
      ```bash
