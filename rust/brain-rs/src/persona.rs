@@ -62,8 +62,7 @@ pub const USER_CONTENT_NORMAL: &str = "现在，请顺着上面的对话直接�
 pub const USER_CONTENT_NORMAL_BLURT: &str = "请接着你刚刚脱口而出的话继续往下说。";
 pub const USER_CONTENT_INTERRUPT: &str = "刚才被打断了，请直接顺着刚才最后一句接上。";
 pub const USER_CONTENT_INTERRUPT_BLURT: &str = "被打断后你已经先应了一句，现在接着把话说完。";
-pub const VOICE_REPLY_NOTE: &str =
-    "（这段话会用声音说出来，写短一点、自然口语，不要书面语或太长）\n";
+pub const VOICE_REPLY_NOTE: &str = "（这段话会用声音说出来，写短一点、自然口语，不要书面语或太长。Keep spoken replies light, natural, casual, and concise (1-2 short lively sentences in Amika's crisp everyday 18-year-old voice — never formal, stiff, lecture-like, or wordy).）\n";
 pub const CHAT_SPEECH_RULE: &str =
     "（对方正在看手机文字，可以直接自然发消息回复，不必念成语音语气）\n";
 

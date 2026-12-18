@@ -422,5 +422,89 @@
     },
   };
 
-  window.OA = { nav, footer, toast, getJSON, postAction, el, setNavDot, fmt, healthCheck, onHealth, devices, keyBalance, smallModelWarning, modelBillions };
+  // ── Amika voice-tone helper shared across /setup, /use, and live2d-engine ──
+  const voiceTuner = {
+    toneSpec(preset, provider) {
+      if (provider === "sio" || preset === "raw") {
+        return { hpHz: 20, deMudDb: 0, presenceDb: 0, airDb: 0, detuneCents: 0 };
+      }
+      if (preset === "soft") {
+        return { hpHz: 115, deMudDb: -2.6, presenceDb: 1.8, airDb: 1.2, detuneCents: 0 };
+      }
+      return { hpHz: 145, deMudDb: -4.2, presenceDb: 3.0, airDb: 2.4, detuneCents: 30 };
+    },
+    pickBrowserVoice(voices, text) {
+      const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN"
+        : /[\u3040-\u30FF\u4E00-\u9FFF]/.test(text) ? "ja-JP"
+        : "en-IN";
+      const prefix = lang.slice(0, 2);
+      const listAll = Array.isArray(voices) ? voices : [];
+      const prefixPool = listAll.filter((v) => String(v.lang || "").toLowerCase().startsWith(prefix));
+      const pool = prefixPool.length ? prefixPool : listAll.filter((v) => String(v.lang || "").toLowerCase().startsWith("en"));
+      const candidates = pool.length ? pool : listAll;
+      const maleRe = /\b(male|man|david|mark|george|ryan|guy|ravi|madhur|prabhat|keita|yunxi|daniel|alex|james|liam|christopher|eric|andrew|brian|steffan|oliver|arthur)\b/i;
+      const femaleRe = /(nanami|haruka|kyoko|neerja|swara|heera|aria|jenny|ava|emma|samantha|victoria|karen|zira|xiaoxiao|hsiaochen|female|girl|woman)/i;
+      const scored = candidates.map((v) => {
+        const name = String(v.name || "");
+        let score = 0;
+        if (femaleRe.test(name)) score += 60;
+        if (/natural|neural|google/i.test(name)) score += 12;
+        if (maleRe.test(name)) score -= 80;
+        if (String(v.lang || "").toLowerCase() === lang.toLowerCase()) score += 8;
+        return { v, score };
+      }).sort((a, b) => b.score - a.score);
+      return { lang, voice: scored.length ? scored[0].v : null };
+    },
+    browserParams(tone, preset) {
+      const t = String(tone || "").toLowerCase();
+      if (preset === "raw") return { pitch: 1.05, rate: 1.04 };
+      if (preset === "soft") {
+        if (/sad|tearful|sleepy|tired|worried/.test(t)) return { pitch: 1.14, rate: 0.96 };
+        if (/happy|playful|laughing|excited/.test(t)) return { pitch: 1.24, rate: 1.05 };
+        return { pitch: 1.18, rate: 1.01 };
+      }
+      // "amika" default: sweet, light, bright 18-year-old Kyoto companion tone
+      if (/sad|tearful|sleepy|tired|worried/.test(t)) return { pitch: 1.20, rate: 0.97 };
+      if (/shy|embarrassed|caring|smile|whisper/.test(t)) return { pitch: 1.26, rate: 1.03 };
+      if (/happy|very_happy|playful|laughing|excited/.test(t)) return { pitch: 1.34, rate: 1.11 };
+      if (/angry|frustrated|cold|jealous/.test(t)) return { pitch: 1.22, rate: 1.09 };
+      return { pitch: 1.28, rate: 1.08 };
+    },
+    async playStyledAudio(b64, fmt, provider, preset, volume) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) {
+        const audio = new Audio(`data:audio/${fmt || "mp3"};base64,${b64}`);
+        await devices.applySink(audio);
+        await audio.play();
+        return;
+      }
+      const ctx = new Ctx();
+      try {
+        if (ctx.state === "suspended") await ctx.resume();
+        const bin = atob(b64), bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const ab = await ctx.decodeAudioData(bytes.buffer.slice(0));
+        const spec = voiceTuner.toneSpec(preset, provider);
+        const src = ctx.createBufferSource();
+        src.buffer = ab;
+        if (spec.detuneCents && src.detune && typeof src.detune.value === "number") {
+          src.detune.value = spec.detuneCents;
+        }
+        const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = spec.hpHz; hp.Q.value = 0.7;
+        const deMud = ctx.createBiquadFilter(); deMud.type = "peaking"; deMud.frequency.value = 260; deMud.Q.value = 1.1; deMud.gain.value = spec.deMudDb;
+        const pres = ctx.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3400; pres.Q.value = 1.0; pres.gain.value = spec.presenceDb;
+        const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 7600; air.gain.value = spec.airDb;
+        const gain = ctx.createGain(); gain.gain.value = Number.isFinite(volume) ? volume : 1;
+        src.connect(hp); hp.connect(deMud); deMud.connect(pres); pres.connect(air); air.connect(gain); gain.connect(ctx.destination);
+        await new Promise((resolve) => {
+          src.onended = resolve;
+          src.start(0);
+        });
+      } finally {
+        try { await ctx.close(); } catch (_) {}
+      }
+    },
+  };
+
+  window.OA = { nav, footer, toast, getJSON, postAction, el, setNavDot, fmt, healthCheck, onHealth, devices, keyBalance, smallModelWarning, modelBillions, voiceTuner };
 })();

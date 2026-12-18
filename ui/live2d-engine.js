@@ -49,9 +49,11 @@
   let _emotionMotionLoopInterval = null, _idleMotionLoopInterval = null;
   let _emotionAudioPlaying = false;
 
-  // lip sync
+  // lip sync & Amika timbre chain
   let lipSyncEnabled = false;
   let wsAudioContext = null, wsAnalyser = null, wsAudioDataArray = null, wsGainNode = null;
+  let wsHpFilter = null, wsDeMudFilter = null, wsPresenceFilter = null, wsAirFilter = null;
+  let wsVoiceTonePreset = safeGet("openamika-voiceTonePreset") || "amika";
   let outputVolumeAnalyser = null, outputVolumeData = null;
   let pendingMouthOpen, pendingMouthForm, lastMouthOpen, lastMouthForm;
   let _wsLipSyncBound = null;
@@ -610,6 +612,18 @@
     }
   }
 
+  function applyVoiceToneChain(preset, provider) {
+    const tuner = window.OA && window.OA.voiceTuner;
+    const spec = tuner
+      ? tuner.toneSpec(preset || wsVoiceTonePreset, provider)
+      : { hpHz: 20, deMudDb: 0, presenceDb: 0, airDb: 0, detuneCents: 0 };
+    if (wsHpFilter) wsHpFilter.frequency.value = spec.hpHz;
+    if (wsDeMudFilter) wsDeMudFilter.gain.value = spec.deMudDb;
+    if (wsPresenceFilter) wsPresenceFilter.gain.value = spec.presenceDb;
+    if (wsAirFilter) wsAirFilter.gain.value = spec.airDb;
+    return spec.detuneCents || 0;
+  }
+
   // ── audio playback (THE sink: emotion fires at playback start of its sentence) ──
   function initWsAudioContext() {
     if (wsAudioContext) return;
@@ -620,11 +634,24 @@
     outputVolumeAnalyser = wsAudioContext.createAnalyser();
     outputVolumeAnalyser.fftSize = 256; outputVolumeAnalyser.smoothingTimeConstant = 0.8;
     outputVolumeData = new Uint8Array(outputVolumeAnalyser.frequencyBinCount);
+    wsHpFilter = wsAudioContext.createBiquadFilter();
+    wsHpFilter.type = "highpass"; wsHpFilter.frequency.value = 145; wsHpFilter.Q.value = 0.7;
+    wsDeMudFilter = wsAudioContext.createBiquadFilter();
+    wsDeMudFilter.type = "peaking"; wsDeMudFilter.frequency.value = 260; wsDeMudFilter.Q.value = 1.1;
+    wsPresenceFilter = wsAudioContext.createBiquadFilter();
+    wsPresenceFilter.type = "peaking"; wsPresenceFilter.frequency.value = 3400; wsPresenceFilter.Q.value = 1.0;
+    wsAirFilter = wsAudioContext.createBiquadFilter();
+    wsAirFilter.type = "highshelf"; wsAirFilter.frequency.value = 7600;
     wsGainNode = wsAudioContext.createGain();
     wsGainNode.gain.value = parseFloat(safeGet("openamika-outputGain") || "1");
+    wsHpFilter.connect(wsDeMudFilter);
+    wsDeMudFilter.connect(wsPresenceFilter);
+    wsPresenceFilter.connect(wsAirFilter);
+    wsAirFilter.connect(wsGainNode);
     wsGainNode.connect(wsAnalyser);
     wsGainNode.connect(outputVolumeAnalyser);
     wsGainNode.connect(wsAudioContext.destination);
+    applyVoiceToneChain(wsVoiceTonePreset, null);
     const sink = safeGet("openamika-speakerDevice");
     if (sink && typeof wsAudioContext.setSinkId === "function") wsAudioContext.setSinkId(sink).catch(() => {});
     if (!_wsLipSyncBound) _wsLipSyncBound = () => updateLipSyncFromWS();
@@ -788,7 +815,11 @@
       if (epoch !== playEpoch) return void flushedMeanwhile();
       const src = wsAudioContext.createBufferSource();
       src.buffer = ab;
-      src.connect(wsGainNode);
+      const detuneCents = applyVoiceToneChain(wsVoiceTonePreset, item.meta && item.meta.provider);
+      if (detuneCents && src.detune && typeof src.detune.value === "number") {
+        src.detune.value = detuneCents;
+      }
+      src.connect(wsHpFilter || wsGainNode);
       currentAudioSource = src;
       currentMeta = item.meta;
       _emotionAudioPlaying = true;
@@ -1312,6 +1343,12 @@
       const g = Math.max(0, Math.min(2, Number(v) || 0));
       safeSet("openamika-outputGain", String(g));
       if (wsGainNode) wsGainNode.gain.value = g;
+    },
+    setVoiceTonePreset(preset) {
+      const next = preset === "soft" ? "soft" : preset === "raw" ? "raw" : "amika";
+      wsVoiceTonePreset = next;
+      safeSet("openamika-voiceTonePreset", next);
+      applyVoiceToneChain(next, null);
     },
     // her voice through another speaker ("" = the system default); true when the browser took it
     async setOutputDevice(id) {

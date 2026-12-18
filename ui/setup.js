@@ -109,6 +109,12 @@
     if ($("openrouterTtsModel") && g.openrouter_tts_model) {
       $("openrouterTtsModel").value = g.openrouter_tts_model;
     }
+    if ($("openrouterTtsVoice") && g.openrouter_tts_voice) {
+      $("openrouterTtsVoice").value = g.openrouter_tts_voice;
+    }
+    if ($("voiceTonePreset") && g.voice_tone_preset) {
+      $("voiceTonePreset").value = g.voice_tone_preset;
+    }
     if ($("openrouterTtsToggleBtn")) {
       $("openrouterTtsToggleBtn").dataset.enabled = orTtsOn ? "1" : "0";
       $("openrouterTtsToggleBtn").textContent = orTtsOn
@@ -170,10 +176,16 @@
     }
     try {
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance("Hi! Main Amika hoon, zero-GPU instant voice is ready on your device.");
-      u.lang = "en-IN";
-      u.rate = 1.04;
-      u.pitch = 1.08;
+      const text = "Hey! I'm Amika, speaking in a lighter, brighter tone right on your device.";
+      const preset = ($("voiceTonePreset") && $("voiceTonePreset").value) || "amika";
+      const tuner = window.OA && window.OA.voiceTuner;
+      const picked = tuner ? tuner.pickBrowserVoice(window.speechSynthesis.getVoices() || [], text) : { lang: "en-IN", voice: null };
+      const params = tuner ? tuner.browserParams("casual_happy", preset) : { pitch: 1.28, rate: 1.08 };
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = picked.lang;
+      if (picked.voice) u.voice = picked.voice;
+      u.rate = params.rate;
+      u.pitch = params.pitch;
       window.speechSynthesis.speak(u);
       return true;
     } catch (_) {
@@ -205,13 +217,35 @@
     if (speakVoiceTestSample()) toast("Playing Zero-GPU browser voice sample…");
   });
 
+  function currentVoicePrefs() {
+    return {
+      openrouter_tts_model: ($("openrouterTtsModel") && $("openrouterTtsModel").value) || "fish-audio/s3-pro:free",
+      openrouter_tts_voice: ($("openrouterTtsVoice") && $("openrouterTtsVoice").value) || "amika_anime",
+      voice_tone_preset: ($("voiceTonePreset") && $("voiceTonePreset").value) || "amika",
+    };
+  }
+
+  for (const selId of ["openrouterTtsModel", "openrouterTtsVoice", "voiceTonePreset"]) {
+    if ($(selId)) {
+      $(selId).addEventListener("change", async () => {
+        try {
+          await postAction("/api/guide/save", "guide-save", currentVoicePrefs());
+          try { localStorage.setItem("openamika-voiceTonePreset", currentVoicePrefs().voice_tone_preset); } catch (_) {}
+          toast("Saved Amika voice & tone preset.");
+        } catch (error) {
+          toast(String(error.message || error), true);
+        }
+      });
+    }
+  }
+
   $("openrouterTtsToggleBtn").addEventListener("click", async () => {
     const next = $("openrouterTtsToggleBtn").dataset.enabled !== "1";
-    const model = ($("openrouterTtsModel") && $("openrouterTtsModel").value) || "fish-audio/s3-pro:free";
+    const prefs = currentVoicePrefs();
     $("openrouterTtsToggleBtn").disabled = true;
     try {
-      await postAction("/api/guide/save", "guide-save", { openrouter_tts: next, openrouter_tts_model: model });
-      toast(next ? `OpenRouter Cloud Voice enabled (${model})!` : "OpenRouter Cloud Voice disabled.");
+      await postAction("/api/guide/save", "guide-save", { openrouter_tts: next, ...prefs });
+      toast(next ? `OpenRouter Cloud Voice enabled (${prefs.openrouter_tts_model})!` : "OpenRouter Cloud Voice disabled.");
       await health();
     } catch (error) {
       toast(String(error.message || error), true);
@@ -222,24 +256,35 @@
 
   $("openrouterTtsTestBtn").addEventListener("click", async () => {
     const btn = $("openrouterTtsTestBtn");
-    const model = ($("openrouterTtsModel") && $("openrouterTtsModel").value) || "fish-audio/s3-pro:free";
+    const prefs = currentVoicePrefs();
     btn.disabled = true;
     $("openrouterTtsStatus").textContent = "Synthesizing sample…";
     try {
-      await postAction("/api/guide/save", "guide-save", { openrouter_tts_model: model });
+      await postAction("/api/guide/save", "guide-save", prefs);
       const res = await fetch("/api/tts_say", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "Hi! Main Amika hoon, ready to talk with you.", emotion: "casual_happy", raw: true }),
+        body: JSON.stringify({
+          text: "Hey! Ready to chat? I saved that sweet strawberry cake for later.",
+          emotion: "casual_happy",
+          raw: true,
+          or_model: prefs.openrouter_tts_model,
+          or_voice: prefs.openrouter_tts_voice,
+        }),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok || !payload.audio) {
         throw new Error(payload.detail || payload.error || ("HTTP " + res.status));
       }
       const fmt = payload.audio_format || "mp3";
-      const audio = new Audio(`data:audio/${fmt};base64,${payload.audio}`);
-      await audio.play();
-      toast(`Playing ${payload.provider === "openrouter" ? model : "MekaHime_Amika"} sample!`);
+      const tuner = window.OA && window.OA.voiceTuner;
+      if (tuner && typeof tuner.playStyledAudio === "function") {
+        await tuner.playStyledAudio(payload.audio, fmt, payload.provider || "openrouter", prefs.voice_tone_preset, 1);
+      } else {
+        const audio = new Audio(`data:audio/${fmt};base64,${payload.audio}`);
+        await audio.play();
+      }
+      toast(`Playing ${payload.provider === "openrouter" ? `${prefs.openrouter_tts_model} (${prefs.openrouter_tts_voice})` : "MekaHime_Amika"} sample!`);
       await health();
     } catch (error) {
       toast(String(error.message || error), true);

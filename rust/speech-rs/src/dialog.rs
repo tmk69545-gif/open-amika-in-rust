@@ -739,12 +739,70 @@ impl SioBridgeClient {
     }
 }
 
+/// Public Fish Audio library voice IDs matched to Amika's light, youthful anime register
+/// (zero MekaHime assets ever leave the user's device).
+pub const AMIKA_ANIME_DEFAULT_VOICE_ID: &str = "538a415a77d6468fa4d91d8cd54fd5bd";
+pub const AMIKA_SOFT_VOICE_ID: &str = "722ba878f96e4b9e9563a6a662ce38dc";
+pub const AMIKA_JP_VOICE_ID: &str = "5353395edd3e4d3385d62e064c5e23d0";
+
+pub fn resolve_openrouter_tts_voice(raw: &str) -> Option<&str> {
+    let trimmed = raw.trim();
+    match trimmed {
+        "" | "amika_anime" | "amika" => Some(AMIKA_ANIME_DEFAULT_VOICE_ID),
+        "amika_soft" | "soft" => Some(AMIKA_SOFT_VOICE_ID),
+        "amika_jp" | "jp" => Some(AMIKA_JP_VOICE_ID),
+        "auto" | "random" | "default" | "none" => None,
+        other
+            if other.len() <= 80
+                && other
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')) =>
+        {
+            Some(other)
+        }
+        _ => Some(AMIKA_ANIME_DEFAULT_VOICE_ID),
+    }
+}
+
+fn fish_audio_prosody(emotion: Option<&str>) -> (&'static str, f64) {
+    let emo = emotion.unwrap_or("casual_neutral").to_ascii_lowercase();
+    if emo.starts_with("whisper") {
+        ("[whispering] ", 0.98)
+    } else if emo.contains("very_happy") || emo.contains("laughing") || emo.contains("playful") {
+        ("[cheerful] ", 1.07)
+    } else if emo.contains("happy") || emo.contains("excited") || emo.contains("surprise") {
+        ("[cheerful] ", 1.05)
+    } else if emo.contains("shy") || emo.contains("embarrassed") || emo.contains("blush") {
+        ("[shy] [soft] ", 1.00)
+    } else if emo.contains("caring") || emo.contains("smile") || emo.contains("relieved") {
+        ("[gentle] ", 1.02)
+    } else if emo.contains("angry")
+        || emo.contains("frustrated")
+        || emo.contains("jealous")
+        || emo.contains("cold")
+    {
+        ("[annoyed] ", 1.06)
+    } else if emo.contains("sad")
+        || emo.contains("tearful")
+        || emo.contains("worried")
+        || emo.contains("fear")
+    {
+        ("[sad] [soft] ", 0.96)
+    } else if emo.contains("sleepy") || emo.contains("tired") {
+        ("[tired] [soft] ", 0.95)
+    } else {
+        ("[cheerful] ", 1.04)
+    }
+}
+
 /// Synthesize a line through OpenRouter Speech API (`POST /api/v1/audio/speech`),
-/// e.g. `fish-audio/s3-pro:free`, using style instructions only (no third-party voice cloning).
+/// e.g. `fish-audio/s3-pro:free`, using curated public anime voice IDs & inline prosody
+/// tags only (no uploading or cloning of MekaHime audio assets).
 pub async fn openrouter_tts_say(
     http: &reqwest::Client,
     api_key: &str,
     model: &str,
+    voice_pref: Option<&str>,
     spoken_text: &str,
     emotion: Option<&str>,
 ) -> Result<Value, String> {
@@ -754,23 +812,32 @@ pub async fn openrouter_tts_say(
     }
     let emo = emotion.unwrap_or("casual_neutral").to_ascii_lowercase();
     let mood_hint = if emo.contains("happy") || emo.contains("playful") || emo.contains("excited") {
-        "bright, cheerful, warm playful anime companion girl voice"
+        "bright, light, cheerful, lively 18-year-old anime companion girl voice"
     } else if emo.contains("shy") || emo.contains("embarrassed") || emo.contains("blush") {
-        "soft, gentle, slightly shy anime companion girl voice"
+        "soft, airy, gentle, slightly shy anime companion girl voice"
     } else if emo.contains("sad") || emo.contains("worried") || emo.contains("hurt") {
-        "soft, caring, empathetic anime companion girl voice"
+        "soft, light, caring, empathetic anime companion girl voice"
     } else {
-        "sweet, warm, lively expressive anime companion girl voice, natural conversational pacing"
+        "sweet, light, bright expressive 18-year-old anime companion girl voice, crisp natural conversational pacing"
+    };
+    let is_fish = model.starts_with("fish-audio/");
+    let (fish_tags, speed) = fish_audio_prosody(emotion);
+    let tagged_input = if is_fish && !clean.starts_with('[') {
+        format!("{fish_tags}{clean}")
+    } else {
+        clean.clone()
     };
     let mut body = json!({
         "model": model,
-        "input": clean,
+        "input": tagged_input,
         "instructions": format!("Speak naturally as Amika with a {mood_hint}."),
         "response_format": "mp3",
     });
-    if model.starts_with("fish-audio/")
-        && let Some(obj) = body.as_object_mut()
-    {
+    if is_fish && let Some(obj) = body.as_object_mut() {
+        if let Some(vid) = resolve_openrouter_tts_voice(voice_pref.unwrap_or("amika_anime")) {
+            obj.insert("voice".into(), json!(vid));
+        }
+        obj.insert("speed".into(), json!(speed));
         obj.insert("provider".into(), json!({"only": ["fish-audio"]}));
     }
     let resp = http
@@ -1024,6 +1091,7 @@ struct InflightTts {
     sentence: String,
     emotion: String,
     kind: String,
+    provider: String,
 }
 
 #[derive(Clone)]
@@ -2186,6 +2254,11 @@ impl DialogMachine {
                 sentence,
                 emotion: item.emotion,
                 kind: item.kind.clone(),
+                provider: if use_native_sio {
+                    "sio".into()
+                } else {
+                    "openrouter".into()
+                },
             };
             self.tts_inflight = Some(inflight);
             if let Ok(mut tl) = self.st.timeline.lock() {
@@ -2229,12 +2302,14 @@ impl DialogMachine {
                 let tx_or = self.internal_tx.clone();
                 let tid_task = task_id.clone();
                 let model = or_model;
+                let or_voice = self.st.openrouter_tts_voice();
                 let spoken_clean = spoken;
                 tokio::spawn(async move {
                     let ev = match openrouter_tts_say(
                         &http,
                         &api_key,
                         &model,
+                        Some(&or_voice),
                         &spoken_clean,
                         Some(&emo_for_req),
                     )
@@ -2401,6 +2476,7 @@ impl DialogMachine {
             "text": inflight.sentence,
             "emotion": inflight.emotion,
             "kind": inflight.kind,
+            "provider": inflight.provider,
             "surface_last": self.surface_last_item(&inflight.kind),
             "pause_after": pause,
             "audio_format": data.get("audio_format").and_then(Value::as_str).unwrap_or(&self.st.tts_audio_format),
@@ -2853,6 +2929,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_tts_timeouts_ms(tmp.path()), (45000, 60000));
+    }
+
+    #[test]
+    fn resolve_openrouter_voice_and_prosody_map_to_amika_defaults() {
+        assert_eq!(
+            resolve_openrouter_tts_voice("amika_anime"),
+            Some(AMIKA_ANIME_DEFAULT_VOICE_ID)
+        );
+        assert_eq!(
+            resolve_openrouter_tts_voice(""),
+            Some(AMIKA_ANIME_DEFAULT_VOICE_ID)
+        );
+        assert_eq!(
+            resolve_openrouter_tts_voice("amika_soft"),
+            Some(AMIKA_SOFT_VOICE_ID)
+        );
+        assert_eq!(
+            resolve_openrouter_tts_voice("amika_jp"),
+            Some(AMIKA_JP_VOICE_ID)
+        );
+        assert_eq!(resolve_openrouter_tts_voice("auto"), None);
+        let (tags, speed) = fish_audio_prosody(Some("casual_happy"));
+        assert_eq!(tags, "[cheerful] ");
+        assert!(speed > 1.0);
+        let (w_tags, w_speed) = fish_audio_prosody(Some("whisper_caring"));
+        assert_eq!(w_tags, "[whispering] ");
+        assert!(w_speed < 1.0);
     }
 
     #[tokio::test]

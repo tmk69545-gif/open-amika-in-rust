@@ -148,14 +148,29 @@
     <div style="padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025); margin-bottom:14px;">
       <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
         <b>Priority 2 · OpenRouter Cloud Natural Voice (<code>fish-audio/s3-pro:free</code> · $0 credit, 50 req/day):</b>
-        Speaks naturally through Live2D lip-sync whenever your Kaggle/Colab GPU notebook is offline (uses your saved OpenRouter key with sweet anime-style delivery).
+        Speaks cleanly through Live2D lip-sync whenever your Kaggle/Colab GPU notebook is offline — locked to a sweet, bright anime female voice + Amika de-heavy tone EQ (never uploads MekaHime files).
       </p>
-      <div class="form-row">
+      <div class="form-row" style="margin-bottom:8px;">
         <div class="field" style="flex:2"><label>OpenRouter Speech Model</label>
           <select id="openrouterTtsModel">
-            <option value="fish-audio/s3-pro:free">Fish Audio S3 Pro (free · warm anime-style)</option>
+            <option value="fish-audio/s3-pro:free">Fish Audio S3 Pro (free · brightest anime · recommended)</option>
             <option value="fish-audio/s2.1-pro-free:free">Fish Audio S2.1 Pro Free (free)</option>
           </select></div>
+        <div class="field" style="flex:2"><label>Anime Voice Character Lock</label>
+          <select id="openrouterTtsVoice">
+            <option value="amika_anime">Amika Anime Light (bright youthful girl · recommended)</option>
+            <option value="amika_soft">Amika Soft Warm (gentle anime youth)</option>
+            <option value="amika_jp">Kyoto Cute Anime (high · JP-leaning)</option>
+            <option value="auto">Auto (unpinned Fish Audio default)</option>
+          </select></div>
+        <div class="field" style="flex:2"><label>Voice Lightness &amp; Tone Filter (Cloud / Browser)</label>
+          <select id="voiceTonePreset">
+            <option value="amika">Amika Bright &amp; Light (de-heavy EQ · pitch tuned)</option>
+            <option value="soft">Soft &amp; Warm (gentle de-mud · natural)</option>
+            <option value="raw">Raw / Unfiltered</option>
+          </select></div>
+      </div>
+      <div class="form-row">
         <button type="button" class="btn small" id="openrouterTtsToggleBtn">Enable OpenRouter Cloud Voice</button>
         <button type="button" class="btn small" id="openrouterTtsTestBtn">Test Cloud Voice</button>
         <span class="card-hint" id="openrouterTtsStatus">checking…</span>

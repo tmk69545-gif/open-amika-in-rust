@@ -190,6 +190,16 @@ impl SpeechState {
         (enabled, model, has_key)
     }
 
+    pub fn openrouter_tts_voice(&self) -> String {
+        let settings = read_json_file_or_empty(&self.paths.root.join("settings.json"));
+        openrouter_tts_voice(&settings)
+    }
+
+    pub fn voice_tone_preset(&self) -> String {
+        let settings = read_json_file_or_empty(&self.paths.root.join("settings.json"));
+        voice_tone_preset(&settings)
+    }
+
     pub fn wipe_in_progress(&self) -> bool {
         self.wipe_lock.load(Ordering::SeqCst)
     }
@@ -468,6 +478,28 @@ fn openrouter_tts_model(settings: &Value) -> String {
         .to_string()
 }
 
+fn openrouter_tts_voice(settings: &Value) -> String {
+    settings
+        .get("openrouter_tts_voice")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("amika_anime")
+        .to_string()
+}
+
+fn voice_tone_preset(settings: &Value) -> String {
+    match settings
+        .get("voice_tone_preset")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some("soft") => "soft".to_string(),
+        Some("raw") => "raw".to_string(),
+        _ => "amika".to_string(),
+    }
+}
+
 fn validate_http_url_opt(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/').to_string();
     if trimmed.is_empty() {
@@ -522,7 +554,9 @@ async fn get_guide_status(State(st): State<AppState>) -> Json<Value> {
         "browser_tts": browser_tts_enabled(&settings),
         "openrouter_tts": openrouter_tts_enabled(&settings),
         "openrouter_tts_model": openrouter_tts_model(&settings),
+        "openrouter_tts_voice": openrouter_tts_voice(&settings),
         "openrouter_tts_ready": openrouter_tts_enabled(&settings) && openrouter_key_saved,
+        "voice_tone_preset": voice_tone_preset(&settings),
         "compat_base_url": compat.get("base_url").and_then(Value::as_str).unwrap_or(""),
         "compat_key_saved": compat_key_saved,
         "openrouter_key_saved": openrouter_key_saved,
@@ -614,6 +648,32 @@ async fn post_guide_save(
             && let Some(obj) = settings.as_object_mut()
         {
             obj.insert("openrouter_tts_model".into(), json!(clean));
+            settings_dirty = true;
+        }
+    }
+
+    if let Some(or_voice) = payload.get("openrouter_tts_voice").and_then(Value::as_str) {
+        let clean = or_voice.trim();
+        if !clean.is_empty()
+            && clean.len() <= 80
+            && clean
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            && let Some(obj) = settings.as_object_mut()
+        {
+            obj.insert("openrouter_tts_voice".into(), json!(clean));
+            settings_dirty = true;
+        }
+    }
+
+    if let Some(tone_preset) = payload.get("voice_tone_preset").and_then(Value::as_str) {
+        let clean = match tone_preset.trim() {
+            "soft" => "soft",
+            "raw" => "raw",
+            _ => "amika",
+        };
+        if let Some(obj) = settings.as_object_mut() {
+            obj.insert("voice_tone_preset".into(), json!(clean));
             settings_dirty = true;
         }
     }
@@ -918,7 +978,9 @@ async fn get_tts_probe(State(st): State<AppState>) -> Json<Value> {
             "remote_ok": false,
             "openrouter_tts": or_on,
             "openrouter_tts_model": or_model,
+            "openrouter_tts_voice": st.openrouter_tts_voice(),
             "openrouter_tts_ready": or_ready,
+            "voice_tone_preset": st.voice_tone_preset(),
             "error": if or_ready { Value::Null } else { json!("No TTS URL configured") },
         }));
     }
@@ -939,7 +1001,9 @@ async fn get_tts_probe(State(st): State<AppState>) -> Json<Value> {
                 "remote_ok": remote_ok,
                 "openrouter_tts": or_on,
                 "openrouter_tts_model": or_model,
+                "openrouter_tts_voice": st.openrouter_tts_voice(),
                 "openrouter_tts_ready": or_ready,
+                "voice_tone_preset": st.voice_tone_preset(),
                 "status": resp.status().as_u16(),
             }))
         }
@@ -950,7 +1014,9 @@ async fn get_tts_probe(State(st): State<AppState>) -> Json<Value> {
             "remote_ok": false,
             "openrouter_tts": or_on,
             "openrouter_tts_model": or_model,
+            "openrouter_tts_voice": st.openrouter_tts_voice(),
             "openrouter_tts_ready": or_ready,
+            "voice_tone_preset": st.voice_tone_preset(),
             "error": err.to_string(),
         })),
     }
@@ -1045,11 +1111,26 @@ async fn post_tts_say(State(st): State<AppState>, headers: HeaderMap, body: Byte
         Ok(data) => Ok((data, st.tts_audio_format.clone(), "sio")),
         Err(remote_err) => {
             let (or_on, or_model, _) = st.openrouter_tts_config();
+            let or_voice = payload
+                .get("or_voice")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| st.openrouter_tts_voice());
+            let or_model_ovr = payload
+                .get("or_model")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or(or_model);
             if or_on && let Some(or_key) = st.openrouter_api_key() {
                 crate::dialog::openrouter_tts_say(
                     &st.http,
                     &or_key,
-                    &or_model,
+                    &or_model_ovr,
+                    Some(&or_voice),
                     &spoken,
                     Some(emotion),
                 )
@@ -1079,6 +1160,7 @@ async fn post_tts_say(State(st): State<AppState>, headers: HeaderMap, body: Byte
                 "voice_tag": voice_tag,
                 "language": lang,
                 "provider": provider_name,
+                "voice_tone_preset": st.voice_tone_preset(),
             })).into_response()
         }
         Err(e) if e == "timeout" => (
@@ -2702,7 +2784,7 @@ mod tests {
                     .header("origin", "http://127.0.0.1:53000")
                     .header("x-build-f-action", "guide-save")
                     .body(Body::from(
-                        r#"{"tts_url":"https://demo.trycloudflare.com","browser_tts":true,"openrouter_tts":true,"openrouter_tts_model":"fish-audio/s3-pro:free","guide_done":true}"#,
+                        r#"{"tts_url":"https://demo.trycloudflare.com","browser_tts":true,"openrouter_tts":true,"openrouter_tts_model":"fish-audio/s3-pro:free","openrouter_tts_voice":"amika_anime","voice_tone_preset":"amika","guide_done":true}"#,
                     ))
                     .unwrap(),
             )
@@ -2735,6 +2817,8 @@ mod tests {
             status_json["openrouter_tts_model"],
             "fish-audio/s3-pro:free"
         );
+        assert_eq!(status_json["openrouter_tts_voice"], "amika_anime");
+        assert_eq!(status_json["voice_tone_preset"], "amika");
         assert_eq!(status_json["guide_done"], true);
 
         let root_after = app

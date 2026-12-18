@@ -718,7 +718,7 @@
   // current turn's id; audio tagged for another turn is dropped (classic-console guard)
   let ttsTurnBase = "";
   let browserTtsEnabled = false, browserVoiceEpoch = 0, serverTtsTurnSeen = "", browserSpeechUnlocked = false;
-  let lastTurnFallbackLine = "", lastTurnFallbackTone = null;
+  let lastTurnFallbackLine = "", lastTurnFallbackTone = null, voiceTonePreset = "amika";
   let cachedSpeechVoices = ("speechSynthesis" in window) ? (window.speechSynthesis.getVoices() || []) : [];
   if ("speechSynthesis" in window && typeof window.speechSynthesis.addEventListener === "function") {
     window.speechSynthesis.addEventListener("voiceschanged", () => {
@@ -744,15 +744,12 @@
   }
 
   function pickBrowserVoice(text) {
+    const voices = (("speechSynthesis" in window) && window.speechSynthesis.getVoices()) || cachedSpeechVoices || [];
+    if (window.OA && window.OA.voiceTuner) return window.OA.voiceTuner.pickBrowserVoice(voices, text);
     const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN"
       : /[\u3040-\u30FF\u4E00-\u9FFF]/.test(text) ? "ja-JP"
       : "en-IN";
-    const prefix = lang.slice(0, 2);
-    const voices = (("speechSynthesis" in window) && window.speechSynthesis.getVoices()) || cachedSpeechVoices || [];
-    const pool = voices.filter((v) => String(v.lang || "").toLowerCase().startsWith(prefix));
-    const list = pool.length ? pool : voices.filter((v) => String(v.lang || "").toLowerCase().startsWith("en"));
-    const preferred = list.find((v) => /google|natural|nanami|swara|heera|samantha|aria|jenny|zira|female/i.test(v.name || ""));
-    return { lang, voice: preferred || list[0] || null };
+    return { lang, voice: voices[0] || null };
   }
 
   function stopBrowserVoice() {
@@ -770,11 +767,14 @@
     if (!appendQueue) stopBrowserVoice();
     const epoch = browserVoiceEpoch;
     const picked = pickBrowserVoice(cleaned);
+    const params = (window.OA && window.OA.voiceTuner)
+      ? window.OA.voiceTuner.browserParams(tone, voiceTonePreset)
+      : { pitch: 1.28, rate: 1.08 };
     const u = new SpeechSynthesisUtterance(cleaned);
     u.lang = picked.lang;
     if (picked.voice) u.voice = picked.voice;
-    u.rate = 1.04;
-    u.pitch = 1.08;
+    u.rate = params.rate;
+    u.pitch = params.pitch;
     const volEl = $("volSlider");
     const rawVol = volEl && volEl.value !== "" ? Number(volEl.value) : 1;
     u.volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 1;
@@ -1548,7 +1548,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         stopBrowserVoice();
         {
           const meta = { ack: true, turn_id: msg.turn_id, idx: msg.idx, text: msg.text || "", emotion: msg.emotion,
-                         kind: msg.kind || null, surfaceLast: !!msg.surface_last };
+                         kind: msg.kind || null, provider: msg.provider || null, surfaceLast: !!msg.surface_last };
           noteQueued(meta);
           avatar.playChunk(msg.audio_b64, msg.emotion || null, msg.pause_after || 0, meta);
         }
@@ -1861,6 +1861,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
       getJSON("/api/guide/status").catch(() => ({ browser_tts: false })),
     ]);
     browserTtsEnabled = !!g.browser_tts;
+    voiceTonePreset = g.voice_tone_preset || p.voice_tone_preset || "amika";
+    if (avatar && typeof avatar.setVoiceTonePreset === "function") avatar.setVoiceTonePreset(voiceTonePreset);
     if ($("browserTtsToggle")) $("browserTtsToggle").checked = browserTtsEnabled;
     setNavDot(2, (p.ok || browserTtsEnabled) ? "ok" : "err");
   }
