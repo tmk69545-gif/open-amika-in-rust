@@ -53,7 +53,7 @@
       <div style="margin:10px 0; padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025);">
         <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
           <b>Use OpenRouter Free Models (<code>:free</code> · $0/M tokens):</b>
-          Run Gemma 4 31B / 26B A4B, GLM 5.3, or NVIDIA Nemotron directly without credits — or split roles so <b>Groq keeps fast ~0.3s replies</b> while OpenRouter handles Deep / Reflection / Memory!
+          Run Gemma 4 31B / 26B A4B, GLM 5.3, or NVIDIA Nemotron directly without credits — or use <b>3-Provider Hybrid</b> so <b>Groq</b> handles fast Surface + Reflection, <b>OpenRouter :free</b> handles Deep replies, and <b>Local Ollama + bge-m3</b> handles Memory offline!
         </p>
         <div class="form-row" style="margin-bottom:8px;">
           <div class="field" style="flex:2"><label>Free OpenRouter Model (<code>:free</code>)</label>
@@ -61,7 +61,8 @@
           <button type="button" class="btn small" id="orFreeDetect">Refresh Live List</button>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-          <button type="button" class="btn small primary" id="orFreeSplit">Smart Split: Keep Groq Fast Surface + OpenRouter :free</button>
+          <button type="button" class="btn small primary" id="orFreeTriad">3-Provider Hybrid: Groq Surface/Reflect + OpenRouter :free Deep + Local Memory</button>
+          <button type="button" class="btn small" id="orFreeSplit">Keep Groq Surface + OpenRouter :free</button>
           <button type="button" class="btn small" id="orFreeAll">Use on All 4 Roles</button>
           <span class="card-hint" id="orFreeStatus">ready</span>
         </div>

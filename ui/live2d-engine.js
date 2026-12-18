@@ -52,7 +52,7 @@
   // lip sync & Amika timbre chain
   let lipSyncEnabled = false;
   let wsAudioContext = null, wsAnalyser = null, wsAudioDataArray = null, wsGainNode = null;
-  let wsHpFilter = null, wsDeMudFilter = null, wsPresenceFilter = null, wsAirFilter = null;
+  let wsToneGraph = null;
   let wsVoiceTonePreset = safeGet("openamika-voiceTonePreset") || "amika";
   let outputVolumeAnalyser = null, outputVolumeData = null;
   let pendingMouthOpen, pendingMouthForm, lastMouthOpen, lastMouthForm;
@@ -613,15 +613,7 @@
   }
 
   function applyVoiceToneChain(preset, provider) {
-    const tuner = window.OA && window.OA.voiceTuner;
-    const spec = tuner
-      ? tuner.toneSpec(preset || wsVoiceTonePreset, provider)
-      : { hpHz: 20, deMudDb: 0, presenceDb: 0, airDb: 0, detuneCents: 0 };
-    if (wsHpFilter) wsHpFilter.frequency.value = spec.hpHz;
-    if (wsDeMudFilter) wsDeMudFilter.gain.value = spec.deMudDb;
-    if (wsPresenceFilter) wsPresenceFilter.gain.value = spec.presenceDb;
-    if (wsAirFilter) wsAirFilter.gain.value = spec.airDb;
-    return spec.detuneCents || 0;
+    return wsToneGraph ? wsToneGraph.apply(preset || wsVoiceTonePreset, provider) : 0;
   }
 
   // ── audio playback (THE sink: emotion fires at playback start of its sentence) ──
@@ -634,23 +626,15 @@
     outputVolumeAnalyser = wsAudioContext.createAnalyser();
     outputVolumeAnalyser.fftSize = 256; outputVolumeAnalyser.smoothingTimeConstant = 0.8;
     outputVolumeData = new Uint8Array(outputVolumeAnalyser.frequencyBinCount);
-    wsHpFilter = wsAudioContext.createBiquadFilter();
-    wsHpFilter.type = "highpass"; wsHpFilter.frequency.value = 145; wsHpFilter.Q.value = 0.7;
-    wsDeMudFilter = wsAudioContext.createBiquadFilter();
-    wsDeMudFilter.type = "peaking"; wsDeMudFilter.frequency.value = 260; wsDeMudFilter.Q.value = 1.1;
-    wsPresenceFilter = wsAudioContext.createBiquadFilter();
-    wsPresenceFilter.type = "peaking"; wsPresenceFilter.frequency.value = 3400; wsPresenceFilter.Q.value = 1.0;
-    wsAirFilter = wsAudioContext.createBiquadFilter();
-    wsAirFilter.type = "highshelf"; wsAirFilter.frequency.value = 7600;
     wsGainNode = wsAudioContext.createGain();
     wsGainNode.gain.value = parseFloat(safeGet("openamika-outputGain") || "1");
-    wsHpFilter.connect(wsDeMudFilter);
-    wsDeMudFilter.connect(wsPresenceFilter);
-    wsPresenceFilter.connect(wsAirFilter);
-    wsAirFilter.connect(wsGainNode);
     wsGainNode.connect(wsAnalyser);
     wsGainNode.connect(outputVolumeAnalyser);
     wsGainNode.connect(wsAudioContext.destination);
+    const tuner = window.OA && window.OA.voiceTuner;
+    wsToneGraph = (tuner && typeof tuner.createToneGraph === "function")
+      ? tuner.createToneGraph(wsAudioContext, wsGainNode)
+      : null;
     applyVoiceToneChain(wsVoiceTonePreset, null);
     const sink = safeGet("openamika-speakerDevice");
     if (sink && typeof wsAudioContext.setSinkId === "function") wsAudioContext.setSinkId(sink).catch(() => {});
@@ -816,20 +800,33 @@
       const src = wsAudioContext.createBufferSource();
       src.buffer = ab;
       const provider = item.meta && item.meta.provider;
-      if (provider === "sio") {
+      const envGain = wsAudioContext.createGain();
+      const now = wsAudioContext.currentTime || 0;
+      const dur = ab && Number.isFinite(ab.duration) ? ab.duration : 0;
+      if (dur > 0.05) {
+        envGain.gain.setValueAtTime(0.0001, now);
+        envGain.gain.linearRampToValueAtTime(1.0, now + 0.005);
+        envGain.gain.setValueAtTime(1.0, now + dur - 0.008);
+        envGain.gain.linearRampToValueAtTime(0.0001, now + dur);
+      } else {
+        envGain.gain.value = 1.0;
+      }
+      src.connect(envGain);
+      if (provider === "sio" || !wsToneGraph) {
         // Authentic MekaHime_Amika audio plays bit-clean directly without EQ/resampling
-        src.connect(wsGainNode);
+        envGain.connect(wsGainNode);
       } else {
         const detuneCents = applyVoiceToneChain(wsVoiceTonePreset, provider);
         if (detuneCents && src.detune && typeof src.detune.value === "number") {
           src.detune.value = detuneCents;
         }
-        src.connect(wsHpFilter || wsGainNode);
+        envGain.connect(wsToneGraph.input);
       }
       currentAudioSource = src;
       currentMeta = item.meta;
       _emotionAudioPlaying = true;
       src.onended = () => {
+        try { src.disconnect(); envGain.disconnect(); } catch (_) {}
         if (currentAudioSource === src) currentAudioSource = null;
         if (currentMeta === item.meta) currentMeta = null;
         if (onChunkEnd) { try { onChunkEnd(item.meta); } catch (_) {} }

@@ -841,13 +841,16 @@
   function applyOrFree(mode) {
     const model = ($("orFreeModel") && $("orFreeModel").value) || "google/gemma-4-31b-it:free";
     switchModels("/api/build_f/openrouter/free/use", "openrouter-free-use", { model, mode }, () => {
-      toast(mode === "split"
+      toast(mode === "triad"
+        ? `3-Provider Hybrid active: Groq Surface/Reflection + OpenRouter ${model} Deep + Local Ollama Memory!`
+        : mode === "split"
         ? `Smart Split active: kept fast Surface + set Deep/Reflection/Memory to ${model}!`
         : `All 4 roles switched to ${model} (OpenRouter :free)!`);
       loadModels();
       loadOpenRouterFree();
     });
   }
+  if ($("orFreeTriad")) $("orFreeTriad").addEventListener("click", () => applyOrFree("triad"));
   $("orFreeSplit").addEventListener("click", () => applyOrFree("split"));
   $("orFreeAll").addEventListener("click", () => applyOrFree("all"));
 

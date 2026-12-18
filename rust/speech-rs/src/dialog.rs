@@ -777,35 +777,39 @@ fn fish_audio_prosody(emotion: Option<&str>) -> (&'static str, f64) {
     if emo.starts_with("whisper") {
         ("[whispering] ", 0.98)
     } else if emo.contains("very_happy") || emo.contains("laughing") || emo.contains("playful") {
-        ("[cheerful] ", 1.07)
+        ("[excited] ", 1.02)
     } else if emo.contains("happy") || emo.contains("excited") || emo.contains("surprise") {
-        ("[cheerful] ", 1.05)
-    } else if emo.contains("shy") || emo.contains("embarrassed") || emo.contains("blush") {
-        ("[shy] [soft] ", 1.00)
-    } else if emo.contains("caring") || emo.contains("smile") || emo.contains("relieved") {
-        ("[gentle] ", 1.02)
+        ("[happy] ", 1.01)
+    } else if emo.contains("shy")
+        || emo.contains("embarrassed")
+        || emo.contains("blush")
+        || emo.contains("caring")
+        || emo.contains("smile")
+        || emo.contains("relieved")
+    {
+        ("[calm] ", 1.00)
     } else if emo.contains("angry")
         || emo.contains("frustrated")
         || emo.contains("jealous")
         || emo.contains("cold")
     {
-        ("[annoyed] ", 1.06)
+        ("[angry] ", 1.01)
     } else if emo.contains("sad")
         || emo.contains("tearful")
         || emo.contains("worried")
         || emo.contains("fear")
+        || emo.contains("sleepy")
+        || emo.contains("tired")
     {
-        ("[sad] [soft] ", 0.96)
-    } else if emo.contains("sleepy") || emo.contains("tired") {
-        ("[tired] [soft] ", 0.95)
+        ("[sad] ", 0.97)
     } else {
-        ("[cheerful] ", 1.04)
+        ("[happy] ", 1.00)
     }
 }
 
 /// Synthesize a line through OpenRouter Speech API (`POST /api/v1/audio/speech`),
-/// e.g. `fish-audio/s3-pro:free`, using curated public anime voice IDs & inline prosody
-/// tags only (no uploading or cloning of MekaHime audio assets).
+/// e.g. `fish-audio/s3-pro:free`, using curated public anime voice IDs & canonical
+/// prosody tags only (no uploading or cloning of MekaHime audio assets).
 pub async fn openrouter_tts_say(
     http: &reqwest::Client,
     api_key: &str,
@@ -830,7 +834,7 @@ pub async fn openrouter_tts_say(
     };
     let is_fish = model.starts_with("fish-audio/");
     let (fish_tags, speed) = fish_audio_prosody(emotion);
-    let tagged_input = if is_fish && !clean.starts_with('[') {
+    let tagged_input = if is_fish && !clean.starts_with('[') && clean.chars().count() >= 14 {
         format!("{fish_tags}{clean}")
     } else {
         clean.clone()
@@ -838,7 +842,6 @@ pub async fn openrouter_tts_say(
     let mut body = json!({
         "model": model,
         "input": tagged_input,
-        "instructions": format!("Speak naturally as Amika with a {mood_hint}."),
         "response_format": "mp3",
     });
     if is_fish && let Some(obj) = body.as_object_mut() {
@@ -847,6 +850,11 @@ pub async fn openrouter_tts_say(
         }
         obj.insert("speed".into(), json!(speed));
         obj.insert("provider".into(), json!({"only": ["fish-audio"]}));
+    } else if let Some(obj) = body.as_object_mut() {
+        obj.insert(
+            "instructions".into(),
+            json!(format!("Speak naturally as Amika with a {mood_hint}.")),
+        );
     }
     let resp = http
         .post("https://openrouter.ai/api/v1/audio/speech")
@@ -2231,7 +2239,7 @@ impl DialogMachine {
                 self.tts_queue.clear();
                 return;
             }
-            let Some(item) = self.tts_queue.pop_front() else {
+            let Some(item) = pop_next_tts_item(&mut self.tts_queue, use_openrouter, 220) else {
                 return;
             };
             if let Some(sfx_name) = item.sfx_name {
@@ -2953,6 +2961,44 @@ async fn run_ws_dialog(st: AppState, from_pet: bool, mut socket: WebSocket) {
     writer_handle.abort();
 }
 
+fn pop_next_tts_item(
+    queue: &mut VecDeque<QueuedTts>,
+    combine_same_kind: bool,
+    max_chars: usize,
+) -> Option<QueuedTts> {
+    let mut first = queue.pop_front()?;
+    if !combine_same_kind || first.sfx_name.is_some() {
+        return Some(first);
+    }
+    let Some(mut text) = first.sentence.take() else {
+        return Some(first);
+    };
+    while let Some(front) = queue.front() {
+        if front.sfx_name.is_some() || front.kind != first.kind {
+            break;
+        }
+        let next_len = front
+            .sentence
+            .as_ref()
+            .map(|s| s.chars().count())
+            .unwrap_or(0);
+        if text.chars().count() + 1 + next_len > max_chars {
+            break;
+        }
+        if let Some(next_item) = queue.pop_front()
+            && let Some(next_s) = next_item.sentence
+            && !next_s.trim().is_empty()
+        {
+            if !text.trim().is_empty() {
+                text.push(' ');
+            }
+            text.push_str(next_s.trim());
+        }
+    }
+    first.sentence = Some(text);
+    Some(first)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2997,11 +3043,49 @@ mod tests {
         );
         assert_eq!(resolve_openrouter_tts_voice("auto"), None);
         let (tags, speed) = fish_audio_prosody(Some("casual_happy"));
-        assert_eq!(tags, "[cheerful] ");
-        assert!(speed > 1.0);
+        assert_eq!(tags, "[happy] ");
+        assert!((0.97..=1.02).contains(&speed));
         let (w_tags, w_speed) = fish_audio_prosody(Some("whisper_caring"));
         assert_eq!(w_tags, "[whispering] ");
         assert!(w_speed < 1.0);
+    }
+
+    #[test]
+    fn coalesce_openrouter_tts_sentences_batches_same_kind_and_stops_at_sfx() {
+        let mut q = VecDeque::from(vec![
+            QueuedTts {
+                emotion: "casual_happy".into(),
+                sentence: Some("Hey there!".into()),
+                sfx_name: None,
+                kind: "surface".into(),
+            },
+            QueuedTts {
+                emotion: "casual_happy".into(),
+                sentence: Some("How was your day?".into()),
+                sfx_name: None,
+                kind: "surface".into(),
+            },
+            QueuedTts {
+                emotion: "casual_happy".into(),
+                sentence: None,
+                sfx_name: Some("giggle".into()),
+                kind: "surface".into(),
+            },
+            QueuedTts {
+                emotion: "deep".into(),
+                sentence: Some("Let me check that for you.".into()),
+                sfx_name: None,
+                kind: "deep".into(),
+            },
+        ]);
+        let batch = pop_next_tts_item(&mut q, true, 220).unwrap();
+        assert_eq!(
+            batch.sentence.as_deref(),
+            Some("Hey there! How was your day?")
+        );
+        assert_eq!(q.len(), 2);
+        let sfx = pop_next_tts_item(&mut q, true, 220).unwrap();
+        assert_eq!(sfx.sfx_name.as_deref(), Some("giggle"));
     }
 
     #[test]

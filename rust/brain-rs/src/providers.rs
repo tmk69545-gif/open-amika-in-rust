@@ -2207,6 +2207,50 @@ impl RoleManager {
             return Err("Specify an OpenRouter :free model id.".into());
         }
         let mut sel = BTreeMap::new();
+        if mode == "triad" {
+            let opts = self.options.read().map_err(|_| "opts lock".to_string())?;
+            let compat_pick = |role: &str, prefer_fast: bool| -> Option<String> {
+                let role_map = opts.get(role)?;
+                let mut candidates: Vec<&RoleOption> = role_map
+                    .values()
+                    .filter(|o| {
+                        !o.disabled
+                            && o.transport == "openai_compat"
+                            && is_chat_compat_model(&o.api_model)
+                    })
+                    .collect();
+                candidates.sort_by_key(|o| compat_rank(&o.api_model, prefer_fast));
+                candidates.first().map(|o| o.key.clone())
+            };
+            let ollama_pick = |role: &str| -> Option<String> {
+                let role_map = opts.get(role)?;
+                let mut candidates: Vec<&RoleOption> = role_map
+                    .values()
+                    .filter(|o| !o.disabled && o.transport == "ollama")
+                    .collect();
+                candidates.sort_by_key(|o| {
+                    let b = parse_param_billions(&o.api_model).unwrap_or(3.0);
+                    let small_penalty = if b < 2.0 { 100 } else { 0 };
+                    (small_penalty, o.api_model.clone())
+                });
+                candidates.first().map(|o| o.key.clone())
+            };
+            let surface = compat_pick("surface", true)
+                .or_else(|| ollama_pick("surface"))
+                .unwrap_or_else(|| format!("surface:openrouter:{model}"));
+            let deep = format!("deep:openrouter:{model}");
+            let reflection = compat_pick("reflection", false)
+                .or_else(|| ollama_pick("reflection"))
+                .unwrap_or_else(|| format!("reflection:openrouter:{model}"));
+            let memory_write = ollama_pick("memory_write")
+                .or_else(|| compat_pick("memory_write", false))
+                .unwrap_or_else(|| format!("memory_write:openrouter:{model}"));
+            sel.insert("surface".into(), surface);
+            sel.insert("deep".into(), deep);
+            sel.insert("reflection".into(), reflection);
+            sel.insert("memory_write".into(), memory_write);
+            return self.set_selections(sel);
+        }
         let current_surface = self.selected("surface").ok();
         let keep_fast_surface = mode == "split"
             && current_surface
@@ -2224,6 +2268,55 @@ impl RoleManager {
         }
         self.set_selections(sel)
     }
+}
+
+fn is_chat_compat_model(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    ![
+        "whisper",
+        "orpheus",
+        "prompt-guard",
+        "tts",
+        "embed",
+        "moderation",
+        "safeguard",
+        "guard",
+    ]
+    .iter()
+    .any(|kw| lower.contains(kw))
+}
+
+fn has_size_tag(lower: &str, tag: &str) -> bool {
+    lower.match_indices(tag).any(|(idx, _)| {
+        let prev_ok = idx == 0 || !lower.as_bytes()[idx - 1].is_ascii_alphanumeric();
+        let end = idx + tag.len();
+        let next_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+        prev_ok && next_ok
+    })
+}
+
+fn compat_rank(id: &str, prefer_fast: bool) -> (u8, &str) {
+    let lower = id.to_ascii_lowercase();
+    let tier = if prefer_fast {
+        if has_size_tag(&lower, "llama-3.1-8b-instant") {
+            0
+        } else if has_size_tag(&lower, "20b") || has_size_tag(&lower, "8b") {
+            1
+        } else if has_size_tag(&lower, "27b") || has_size_tag(&lower, "70b") {
+            2
+        } else {
+            3
+        }
+    } else if has_size_tag(&lower, "120b") || has_size_tag(&lower, "70b") {
+        0
+    } else if has_size_tag(&lower, "27b") || has_size_tag(&lower, "32b") {
+        1
+    } else if has_size_tag(&lower, "20b") {
+        2
+    } else {
+        3
+    };
+    (tier, id)
 }
 
 fn is_free_openrouter_model(id: &str) -> bool {
@@ -2416,6 +2509,48 @@ mod tests {
         assert_eq!(
             rm.selected("memory_write").unwrap().key,
             "memory_write:openrouter:google/gemma-4-31b-it:free"
+        );
+    }
+
+    #[test]
+    fn openrouter_free_triad_splits_groq_openrouter_and_local_ollama_memory() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::write(
+            tmp.path().join("config").join("openai_compat.json"),
+            r#"{"base_url":"https://api.groq.com/openai/v1","models":[{"name":"whisper-large-v3"},{"name":"openai/gpt-oss-20b"},{"name":"openai/gpt-oss-120b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("ollama.json"),
+            r#"{"base_url":"http://127.0.0.1:11434","models":[{"name":"qwen2.5:3b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("llm_roles.json"),
+            r#"{"options":{"surface":[],"deep":[],"reflection":[],"memory_write":[]},"presets":[],"selections":{"surface":"surface:compat:openai/gpt-oss-20b","deep":"deep:compat:openai/gpt-oss-20b","reflection":"reflection:compat:openai/gpt-oss-20b","memory_write":"memory_write:compat:openai/gpt-oss-20b"}}"#,
+        )
+        .unwrap();
+        let meter = UsageMeter::open(tmp.path().join("usage.db"), json!({}), None, None).unwrap();
+        let rm = RoleManager::load(tmp.path(), meter).unwrap();
+
+        rm.use_openrouter_free("google/gemma-4-31b-it:free", "triad")
+            .unwrap();
+        assert_eq!(
+            rm.selected("surface").unwrap().key,
+            "surface:compat:openai/gpt-oss-20b"
+        );
+        assert_eq!(
+            rm.selected("deep").unwrap().key,
+            "deep:openrouter:google/gemma-4-31b-it:free"
+        );
+        assert_eq!(
+            rm.selected("reflection").unwrap().key,
+            "reflection:compat:openai/gpt-oss-120b"
+        );
+        assert_eq!(
+            rm.selected("memory_write").unwrap().key,
+            "memory_write:ollama:qwen2.5:3b"
         );
     }
 }

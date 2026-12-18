@@ -426,12 +426,63 @@
   const voiceTuner = {
     toneSpec(preset, provider) {
       if (provider === "sio" || preset === "raw") {
-        return { hpHz: 20, deMudDb: 0, presenceDb: 0, airDb: 0, detuneCents: 0 };
+        return { preGain: 1.0, hpHz: 20, deMudDb: 0, presenceDb: 0, airDb: 0, lpHz: 22000, detuneCents: 0 };
       }
       if (preset === "soft") {
-        return { hpHz: 115, deMudDb: -2.6, presenceDb: 1.8, airDb: 1.2, detuneCents: 0 };
+        return { preGain: 0.86, hpHz: 105, deMudDb: -2.0, presenceDb: 1.2, airDb: 0.5, lpHz: 11000, detuneCents: 0 };
       }
-      return { hpHz: 145, deMudDb: -4.2, presenceDb: 3.0, airDb: 2.4, detuneCents: 0 };
+      return { preGain: 0.78, hpHz: 130, deMudDb: -3.2, presenceDb: 1.8, airDb: 0.9, lpHz: 10500, detuneCents: 0 };
+    },
+    createToneGraph(ctx, destNode) {
+      const preGain = ctx.createGain();
+      preGain.gain.value = 0.78;
+      const hp = ctx.createBiquadFilter();
+      hp.type = "highpass"; hp.frequency.value = 130; hp.Q.value = 0.7;
+      const deMud = ctx.createBiquadFilter();
+      deMud.type = "peaking"; deMud.frequency.value = 250; deMud.Q.value = 1.0;
+      const presence = ctx.createBiquadFilter();
+      presence.type = "peaking"; presence.frequency.value = 3100; presence.Q.value = 0.9;
+      const air = ctx.createBiquadFilter();
+      air.type = "peaking"; air.frequency.value = 6200; air.Q.value = 0.8;
+      const lpf = ctx.createBiquadFilter();
+      lpf.type = "lowpass"; lpf.frequency.value = 10500; lpf.Q.value = 0.55;
+      const limiter = typeof ctx.createDynamicsCompressor === "function" ? ctx.createDynamicsCompressor() : null;
+      if (limiter) {
+        limiter.threshold.value = -6;
+        limiter.knee.value = 10;
+        limiter.ratio.value = 12;
+        limiter.attack.value = 0.002;
+        limiter.release.value = 0.10;
+      }
+      preGain.connect(hp);
+      hp.connect(deMud);
+      deMud.connect(presence);
+      presence.connect(air);
+      air.connect(lpf);
+      if (limiter) { lpf.connect(limiter); limiter.connect(destNode); }
+      else { lpf.connect(destNode); }
+      return {
+        input: preGain,
+        apply(preset, provider) {
+          const spec = voiceTuner.toneSpec(preset, provider);
+          const t = ctx.currentTime || 0;
+          const setParam = (p, v) => {
+            if (!p) return;
+            if (typeof p.setTargetAtTime === "function" && ctx.state === "running") {
+              p.setTargetAtTime(v, t, 0.012);
+            } else {
+              p.value = v;
+            }
+          };
+          setParam(preGain.gain, spec.preGain);
+          setParam(hp.frequency, spec.hpHz);
+          setParam(deMud.gain, spec.deMudDb);
+          setParam(presence.gain, spec.presenceDb);
+          setParam(air.gain, spec.airDb);
+          setParam(lpf.frequency, spec.lpHz);
+          return spec.detuneCents || 0;
+        },
+      };
     },
     pickBrowserVoice(voices, text) {
       const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN"
@@ -458,20 +509,28 @@
     browserParams(tone, preset, voice) {
       const t = String(tone || "").toLowerCase();
       const vName = String((voice && voice.name) || "");
-      const basicSynth = !voice || !!voice.localService || /espeak|speechd|festival|mbrola/i.test(vName);
-      let p = 1.24, r = 1.07;
-      if (preset === "raw") { p = 1.05; r = 1.04; }
+      const knownNeural = /google|natural|neural|online|microsoft|apple|samantha|victoria|karen|kyoko|haruka|nanami|neerja|swara|aria|jenny/i.test(vName);
+      const isEspeakLike = /espeak|speechd|festival|mbrola|rhvoice|pico|\+[a-z]+$/i.test(vName) || (!!voice && !!voice.localService && !knownNeural);
+      const basicSynth = !voice || isEspeakLike;
+      let p = 1.22, r = 1.04;
+      if (preset === "raw") { p = 1.02; r = 1.01; }
       else if (preset === "soft") {
-        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.12; r = 0.96; }
-        else if (/happy|playful|laughing|excited/.test(t)) { p = 1.22; r = 1.05; }
-        else { p = 1.16; r = 1.01; }
+        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.10; r = 0.96; }
+        else if (/happy|playful|laughing|excited/.test(t)) { p = 1.18; r = 1.03; }
+        else { p = 1.14; r = 1.00; }
       } else {
-        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.18; r = 0.97; }
-        else if (/shy|embarrassed|caring|smile|whisper/.test(t)) { p = 1.24; r = 1.03; }
-        else if (/happy|very_happy|playful|laughing|excited/.test(t)) { p = 1.30; r = 1.10; }
-        else if (/angry|frustrated|cold|jealous/.test(t)) { p = 1.20; r = 1.08; }
+        if (/sad|tearful|sleepy|tired|worried/.test(t)) { p = 1.15; r = 0.97; }
+        else if (/shy|embarrassed|caring|smile|whisper/.test(t)) { p = 1.20; r = 1.02; }
+        else if (/happy|very_happy|playful|laughing|excited/.test(t)) { p = 1.25; r = 1.06; }
+        else if (/angry|frustrated|cold|jealous/.test(t)) { p = 1.18; r = 1.04; }
       }
-      if (basicSynth) p = Math.min(p, preset === "raw" ? 1.04 : 1.10);
+      if (isEspeakLike) {
+        p = Math.min(p, preset === "raw" ? 1.0 : 1.06);
+        r = Math.min(r, 0.98);
+      } else if (basicSynth) {
+        p = Math.min(p, preset === "raw" ? 1.02 : 1.10);
+        r = Math.min(r, 1.01);
+      }
       return { pitch: p, rate: r };
     },
     async playStyledAudio(b64, fmt, provider, preset, volume) {
@@ -488,18 +547,20 @@
         const bin = atob(b64), bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         const ab = await ctx.decodeAudioData(bytes.buffer.slice(0));
-        const spec = voiceTuner.toneSpec(preset, provider);
         const src = ctx.createBufferSource();
         src.buffer = ab;
-        if (spec.detuneCents && src.detune && typeof src.detune.value === "number") {
-          src.detune.value = spec.detuneCents;
-        }
-        const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = spec.hpHz; hp.Q.value = 0.7;
-        const deMud = ctx.createBiquadFilter(); deMud.type = "peaking"; deMud.frequency.value = 260; deMud.Q.value = 1.1; deMud.gain.value = spec.deMudDb;
-        const pres = ctx.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3400; pres.Q.value = 1.0; pres.gain.value = spec.presenceDb;
-        const air = ctx.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 7600; air.gain.value = spec.airDb;
         const gain = ctx.createGain(); gain.gain.value = Number.isFinite(volume) ? volume : 1;
-        src.connect(hp); hp.connect(deMud); deMud.connect(pres); pres.connect(air); air.connect(gain); gain.connect(ctx.destination);
+        gain.connect(ctx.destination);
+        if (provider === "sio") {
+          src.connect(gain);
+        } else {
+          const graph = voiceTuner.createToneGraph(ctx, gain);
+          const detuneCents = graph.apply(preset, provider);
+          if (detuneCents && src.detune && typeof src.detune.value === "number") {
+            src.detune.value = detuneCents;
+          }
+          src.connect(graph.input);
+        }
         await new Promise((resolve) => {
           src.onended = resolve;
           src.start(0);
