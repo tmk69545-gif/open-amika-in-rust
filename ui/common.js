@@ -39,6 +39,7 @@
       </a>
       <div class="oa-nav-links">
         <a href="/setup" data-page="setup">Setup</a>
+        <a href="/guide" data-page="guide">Free Guide</a>
         <a href="/tools" data-page="tools">Tools</a>
         <a href="/use" data-page="use">Use</a>
         <a href="/about" data-page="about" class="oa-nav-wide">About</a>
@@ -92,6 +93,7 @@
     el.innerHTML = `
       <div class="links">
         <a href="/setup">Setup</a>
+        <a href="/guide">Free Guide</a>
         <a href="/tools">Tools</a>
         <a href="/use">Use</a>
         <a href="/flow">System flow</a>

@@ -1,0 +1,32 @@
+[package]
+name = "openamika-scripts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pure-Rust setup, pinned Hugging Face model verification, SenseVoice downloader, and offline eval scripts"
+
+[[bin]]
+name = "openamika-scripts"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+futures-util = "0.3"
+messengers-rs = { path = "../messengers-rs" }
+openamika-po-contract = { path = "../po-contract-rs" }
+regex = "1.13"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread", "time"] }
+url = "2.5"
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3.27"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace]

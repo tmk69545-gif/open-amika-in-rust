@@ -29,13 +29,24 @@
       button.innerHTML = svg;
       return button;
     };
-    const bar = el("div", { class: "pet-bar" }, $("powerBtn"), $("micBtn"),
+    const bar = el("div", { class: "pet-bar" }, $("powerBtn"), $("micBtn"), $("camBtn"),
       icon("Open the full page (closes this window)",
         '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>',
-        () => { if (!host("full_page")) location.href = "/use"; }),
+        async () => {
+          if (!host("full_page")) {
+            window.open("/use", "_blank");
+            try { await postAction("/api/pet/close", "close-pet", {}); } catch (_) {}
+            window.close();
+          }
+        }),
       icon("Close her window (she keeps running)",
         '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
-        () => { if (!host("close")) window.close(); }));
+        async () => {
+          if (!host("close")) {
+            try { await postAction("/api/pet/close", "close-pet", {}); } catch (_) {}
+            window.close();
+          }
+        }));
     stage.append(bar);
     // Linux (Qt WebEngine): the desktop moves her window while the button is held (pet.py start_move: the window
     // manager on X11, the compositor on Wayland, where a window may not move itself). This listener runs before
@@ -44,9 +55,9 @@
     // here) comes back for the next press.
     let systemMove = true;
     $("stageCanvas").addEventListener("mousedown", (e) => {
+      if (e.target && e.target.closest && e.target.closest(".pet-bar, button, a, input")) return;
       const bridge = window.pywebview, api = bridge && bridge.api;
-      if (!systemMove || e.button !== 0 || !api || bridge.platform !== "qtwebengine"
-          || typeof api.start_move !== "function") return;
+      if (!systemMove || e.button !== 0 || !api || typeof api.start_move !== "function") return;
       const canvas = e.currentTarget;
       canvas.classList.remove("pywebview-drag-region");
       Promise.resolve(api.start_move()).then((moved) => moved === true, () => false).then((moved) => {
@@ -623,8 +634,9 @@
       return;
     }
     if (e.repeat || (t && t.closest && t.closest("input, select, textarea, [contenteditable]"))) return;
-    // The pet has no camera or page-layout controls. Keep only its visible mic shortcut.
-    if (PET && key !== "m") return;
+    // Keep power, mic and camera shortcuts active in Companion/Pet mode.
+    if (PET && key !== "p" && key !== "m" && key !== "c") return;
+    if (PET && key === "p") { $("powerBtn").click(); return; }
     if (key === "w") bigMode ? exitBig() : enterBig("window");
     else if (key === "f" && canFullscreen) bigMode ? exitBig() : enterBig("fullscreen");
     else if (key === "l") setLocked(!locked);
@@ -1133,14 +1145,14 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     const voice_output = $("voiceOutToggle").checked || enableVoice;
     if (!voice_output) { showPetVoice(true); return; }
     const { audio, missing } = await audioForPet();
-    const wasOn = wsWanted, wasMic = micActive || micStarting;
+    const wasOn = wsWanted, wasMic = micActive || micStarting, wasCam = camActive || camStarting;
     closePopovers();
     if (bigMode) exitBig();
     petMoving = true;                              // power and the microphone wait here until she has arrived or not
     disconnect();
     setPowerUI("Offline", "opening her desktop window…");
     let result = null, failure = "";
-    try { result = await postAction("/api/pet/open", "open-pet", { power: wasOn, mic: wasMic, voice_output, audio }); }
+    try { result = await postAction("/api/pet/open", "open-pet", { power: wasOn, mic: wasMic, camera: wasCam, voice_output, audio }); }
     catch (error) { failure = error.message; }
     petMoving = false;
     if (result && result.ok) {
@@ -1275,6 +1287,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           await startMic(!!state.audio);
           if (state.audio && (!micActive || fellBack.has(micStream))) throw new Error("The selected microphone could not be opened in the desktop window.");
         }
+        if (state.camera && !camActive && !camStarting) camStart();
         if (state.audio) await window.pywebview.api.handover_done();
       } catch (error) {
         disconnect();
@@ -1285,7 +1298,23 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     };
     const bridge = window.pywebview && window.pywebview.api;
     if (bridge && typeof bridge.handover === "function") takeOver();
-    else window.addEventListener("pywebviewready", takeOver, { once: true });
+    else {
+      window.addEventListener("pywebviewready", takeOver, { once: true });
+      const qp = new URLSearchParams(location.search);
+      const qVoice = qp.get("voice");
+      if (qVoice === "1" || qVoice === "0") $("voiceOutToggle").checked = qVoice === "1";
+      const wantPower = qp.get("power") === "1";
+      const wantMic = qp.get("mic") === "1";
+      const wantCam = qp.get("cam") === "1";
+      if (wantPower || wantMic || wantCam) {
+        (async () => {
+          try { await avatar.ensureAudio(); } catch (_) {}
+          if (wantPower && !wsWanted) connect();
+          if (wantMic && !micActive && !micStarting) startMic();
+          if (wantCam && !camActive && !camStarting) camStart();
+        })();
+      }
+    }
 
   }
 
@@ -2210,7 +2239,10 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         }, "small");
         olPanel.append(el("div", { class: "form-row" }, el("div", { class: "field", style: "flex:2" }, el("label", { text: "Ollama server" }), olUrl), detect), olStatus,
           el("div", { class: "form-row" }, el("div", { class: "field", style: "flex:2" }, el("label", { text: "Model for all four roles" }), olSelect), useBtn), olWarn, olNote);
-        body.append(choice, orPanel, olPanel);
+        body.append(choice, orPanel, olPanel,
+          el("p", { class: "hint" },
+            "Want 100% free setup (Groq, Google AI Studio, OpenRouter :free, or Free Colab GPU Voice)? ",
+            el("a", { class: "editorial-link", href: "/guide", text: "Open the Free First-Time Setup Guide →" })));
         // start on whichever she already uses
         getJSON("/api/build_f/models").then((m) => {
           const t = (role) => { const item = ((m.options || {})[role] || []).find((o) => o.key === (m.selections || {})[role]); return item ? item.transport : "openrouter"; };

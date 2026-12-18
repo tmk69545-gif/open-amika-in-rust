@@ -1,0 +1,32 @@
+[package]
+name = "openamika-vision"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pure-Rust OpenAmika camera vision relay subscriber, frame-diff gate, and VLM gateway (:8014)"
+
+[[bin]]
+name = "openamika-vision"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+base64 = "0.22"
+clap = { version = "4.6", features = ["derive"] }
+futures-util = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+openamika-scripts = { path = "../scripts-rs" }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.30"
+
+[dev-dependencies]
+tempfile = "3.27"
+tower = { version = "0.5", features = ["util"] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace]

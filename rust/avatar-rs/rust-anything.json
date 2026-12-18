@@ -1,0 +1,135 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "avatar/",
+  "language": "python",
+  "kind": "pyo3",
+  "crate_name": "avatar-rs",
+  "exports": [
+    {
+      "name": "model_parameter_ids",
+      "file": "avatar/retarget_motions.py",
+      "line": 48,
+      "params": [
+        {
+          "name": "model_dir",
+          "ts_type": "pypath",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "set",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "physics_output_ids",
+      "file": "avatar/retarget_motions.py",
+      "line": 56,
+      "params": [
+        {
+          "name": "model_dir",
+          "ts_type": "pypath",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "set",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "scale_segments",
+      "file": "avatar/retarget_motions.py",
+      "line": 68,
+      "params": [
+        {
+          "name": "segments",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "factor",
+          "ts_type": "number",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "unknown[]",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "count_segments",
+      "file": "avatar/retarget_motions.py",
+      "line": 86,
+      "params": [
+        {
+          "name": "segments",
+          "ts_type": "unknown[]",
+          "optional": false,
+          "rest": false
+        }
+      ],
+      "returns": "tuple",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    },
+    {
+      "name": "retarget",
+      "file": "avatar/retarget_motions.py",
+      "line": 101,
+      "params": [
+        {
+          "name": "doc",
+          "ts_type": "dict",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "keep_ids",
+          "ts_type": "set",
+          "optional": false,
+          "rest": false
+        },
+        {
+          "name": "scales",
+          "ts_type": "Record<string, number> | undefined",
+          "optional": true,
+          "rest": false,
+          "default": "None"
+        }
+      ],
+      "returns": "dict",
+      "is_async": false,
+      "is_generator": false,
+      "type_params": [],
+      "uses_instanceof": false
+    }
+  ],
+  "classes": [],
+  "js_only": [
+    {
+      "name": "write_set",
+      "file": "avatar/retarget_motions.py",
+      "line": 126,
+      "reason": "calls its parameter `echo`: a callable"
+    },
+    {
+      "name": "main",
+      "file": "avatar/retarget_motions.py",
+      "line": 149,
+      "reason": "a command-line entry point: it stays in Python, and `app front-door` takes the command line over when the whole app moves"
+    }
+  ],
+  "end_state": "replace"
+}

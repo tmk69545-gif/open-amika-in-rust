@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/api/%F0%9F%91%8D%F0%9F%8F%BD%20thumbs"
+body = '{"text": "hi"}'
+
+[request.headers]
+Content-Type = "application/json"
+X-Build-F-Action = "messengers"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

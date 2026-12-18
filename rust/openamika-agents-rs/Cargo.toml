@@ -1,0 +1,31 @@
+[package]
+name = "openamika-agents"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pure-Rust MCP agent bridge exposing Hermes and nanoMuse (`D43` unified crate)"
+
+[[bin]]
+name = "openamika-agents"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+futures-util = "0.3"
+regex = "1.13"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+rmcp = { version = "3.15", features = ["server", "macros", "transport-io"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+axum = "0.8"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace]

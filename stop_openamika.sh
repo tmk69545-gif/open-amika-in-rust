@@ -14,6 +14,11 @@ else
     exit 2
 fi
 
+rs_bin="$root/rust/target/release/openamika"
+if [[ -x "$rs_bin" ]]; then
+    exec "$rs_bin" --root "$root" "$flag"
+fi
+
 # The brain python settings.json names, else envs/brain/bin/python, else any Python 3.9+ (--stop and --is-running
 # need only the standard library). On Arch there may be no system python at all: the one that reads settings.json is
 # then her brain python itself or uv's. Root is not refused here: a stack started as root is stopped as root.

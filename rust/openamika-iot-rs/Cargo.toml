@@ -1,0 +1,30 @@
+[package]
+name = "openamika-iot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Pure-Rust MQTT + zigbee2mqtt MCP server and herdsman patcher"
+
+[[bin]]
+name = "openamika-iot"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8"
+clap = { version = "4.6", features = ["derive"] }
+openamika-po-contract = { path = "../po-contract-rs" }
+regex = "1.13"
+rmcp = { version = "3.15", features = ["server", "macros", "transport-io", "transport-streamable-http-server"] }
+rumqttc = "0.25"
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace]

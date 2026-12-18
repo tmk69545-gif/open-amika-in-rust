@@ -6,6 +6,10 @@ set -euo pipefail
 
 root=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)   # through a link too
 cd -- "$root"
+rs_bin="$root/rust/target/release/openamika"
+if [[ -x "$rs_bin" ]]; then
+    exec "$rs_bin" --root "$root" "$@"
+fi
 source "$root/scripts/setup_linux.sh"
 openamika_refuse_foreign_root "$root" || exit 1    # sudo in someone's folder: her logs would belong to root
 if [[ ! -f settings.json ]]; then

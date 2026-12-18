@@ -52,7 +52,20 @@ venv/
 .pytest_cache/
 tests/browser/node_modules/
 
-# ── OS / editor noise ────────────────────────────────────────────────
+# ── OS / editor / Rust build outputs ──────────────────────────────────
+**/target/
+*.rs.bk
+*.pdb
+*.so
+*.abi3.so
+*.dylib
+*.dll
+.rust-anything/
+.app-record/
+OpenAmika.desktop
+rust/.openamika-*.json
+tts/
+cache/
 .DS_Store
 Thumbs.db
 desktop.ini

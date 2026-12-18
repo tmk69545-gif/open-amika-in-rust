@@ -301,12 +301,23 @@ html:has(body.use-page) { background: #0e0a12; }
 
 /* Upstream's desktop pet uses this stage too. Hide the page controls, leaving the moved power/mic buttons and
    native window controls available; neither the page background nor its vignette may tint the desktop. */
-html.pet:has(body.use-page), html.pet .use-page { background: transparent; }
+html.pet,
+html.pet body,
+html.pet:has(body.use-page),
+html.pet .use-page {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  overflow: hidden;
+}
+html.pet body::before, html.pet .stage-bg { display: none !important; background: transparent !important; }
 html.pet .u-main { display: none; }
 html.pet .u-stage {
   position: fixed; inset: 0; width: auto; height: auto; min-height: 0;
-  border: 0; border-radius: 0; background: transparent;
+  border: 0; border-radius: 0; background: transparent !important;
 }
+html.pet #stageCanvas { background: transparent !important; }
+html.pet .u-stage:active { cursor: grabbing; }
 html.pet .u-avatar-loading {
   inset: 50% auto auto 50%; transform: translate(-50%, -50%);
   width: max-content; max-width: 100%; box-sizing: border-box; gap: 8px; padding: 12px 8px;
@@ -315,18 +326,24 @@ html.pet .u-avatar-loading {
 html.pet .u-vignette, html.pet .u-stage-cam, html.pet .u-top, html.pet .u-dock,
 html.pet .u-panel, html.pet .u-menu, html.pet .u-drawer, html.pet .u-pip,
 html.pet .u-lock-hint, html.pet .u-cam-badge { display: none !important; }
-html.pet .u-stage:hover .pet-bar {
+html.pet .u-stage:hover .pet-bar,
+html.pet .pet-bar:hover {
   background: rgba(20, 9, 26, .62); border-color: rgba(216, 180, 226, .22);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-html.pet .u-stage:hover .pet-bar > *, html.pet .pet-bar > .u-mic[aria-pressed="true"] { opacity: 1; }
+html.pet .u-stage:hover .pet-bar > *,
+html.pet .pet-bar:hover > *,
+html.pet .pet-bar > .u-power[aria-pressed="true"],
+html.pet .pet-bar > .u-mic[aria-pressed="true"],
+html.pet .pet-bar > .u-cam[aria-pressed="true"] { opacity: 1; }
 html.pet .pet-bar .u-dbtn { width: 40px; height: 40px; }
 /* Keep the original pet's softer controls; the full web page keeps its stronger active colours. */
 html.pet .pet-bar .u-dbtn {
   background: rgba(216, 180, 226, .08); border: 1px solid rgba(216, 180, 226, .35); color: var(--lavender);
 }
 html.pet .pet-bar .u-dbtn:hover { background: rgba(216, 180, 226, .08); border-color: rgba(216, 180, 226, .7); }
-html.pet .pet-bar .u-power[aria-pressed="true"] {
+html.pet .pet-bar .u-power[aria-pressed="true"],
+html.pet .pet-bar .u-cam[aria-pressed="true"] {
   background: rgba(216, 180, 226, .22); color: #fff; border-color: rgba(216, 180, 226, .8);
   animation: power-glow 2.5s ease-in-out infinite;
 }
