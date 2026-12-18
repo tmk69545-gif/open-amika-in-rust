@@ -187,10 +187,22 @@ pub(crate) fn detect_groq_asr(root: &Path) -> Option<(String, String)> {
     }
 }
 
-fn missing_python_script_arg(root: &Path, cmd: &[String]) -> bool {
-    cmd.iter()
-        .skip(1)
-        .any(|arg| arg.ends_with(".py") && !Path::new(arg).is_file() && !root.join(arg).is_file())
+fn service_cwd(root: &Path, cfg: &Value) -> PathBuf {
+    cfg.get("cwd")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| resolve_rel(root, s))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.to_path_buf())
+}
+
+fn missing_python_script_arg(root: &Path, cwd: &Path, cmd: &[String]) -> bool {
+    cmd.iter().skip(1).any(|arg| {
+        arg.ends_with(".py")
+            && !Path::new(arg).is_file()
+            && !cwd.join(arg).is_file()
+            && !root.join(arg).is_file()
+    })
 }
 
 async fn spawn_external_helpers(
@@ -219,6 +231,7 @@ async fn spawn_external_helpers(
                 continue;
             }
             let cmd = parse_service_cmd(root, cfg);
+            let cwd = service_cwd(root, cfg);
             if matches!(name.as_str(), "tts" | "asr") {
                 if name == "asr" && detect_groq_asr(root).is_some() {
                     continue;
@@ -236,7 +249,7 @@ async fn spawn_external_helpers(
                 }
                 if cmd.is_empty()
                     || !program_runnable(&cmd[0])
-                    || missing_python_script_arg(root, &cmd)
+                    || missing_python_script_arg(root, &cwd, &cmd)
                 {
                     continue;
                 }
@@ -1043,5 +1056,18 @@ mod tests {
                 "8002".into()
             ]
         );
+
+        let engine_dir = tempfile::tempdir().unwrap();
+        std::fs::write(engine_dir.path().join("main.py"), "# ok").unwrap();
+        assert!(!missing_python_script_arg(
+            root,
+            engine_dir.path(),
+            &[
+                "python".into(),
+                "main.py".into(),
+                "--port".into(),
+                "8002".into()
+            ]
+        ));
     }
 }

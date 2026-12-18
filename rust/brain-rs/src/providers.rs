@@ -608,6 +608,8 @@ pub struct ChatRequest<'a> {
     pub chunk_tx: Option<mpsc::UnboundedSender<String>>,
 }
 
+type CompatProbeEntry = (Instant, String, bool, Option<String>);
+
 pub struct RoleManager {
     pub root: PathBuf,
     pub path: PathBuf,
@@ -624,6 +626,7 @@ pub struct RoleManager {
     pub meter: Arc<UsageMeter>,
     pub receipts_sink: RwLock<Option<ReceiptSink>>,
     pub openrouter_key_override: RwLock<Option<String>>,
+    compat_probe_cache: Mutex<Option<CompatProbeEntry>>,
     active_abort: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
     abort_seq: AtomicU64,
 }
@@ -678,11 +681,24 @@ impl RoleManager {
             meter,
             receipts_sink: RwLock::new(None),
             openrouter_key_override: RwLock::new(None),
+            compat_probe_cache: Mutex::new(None),
             active_abort: Mutex::new(BTreeMap::new()),
             abort_seq: AtomicU64::new(1),
         });
         mgr.rebuild_options()?;
         Ok(mgr)
+    }
+
+    pub fn compat_api_key(&self) -> Option<String> {
+        std::env::var("OPENAI_COMPAT_API_KEY")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                read_env_var(
+                    &self.root.join("brain").join(".env"),
+                    "OPENAI_COMPAT_API_KEY",
+                )
+            })
     }
 
     pub fn set_receipt_sink(&self, sink: ReceiptSink) {
@@ -1369,7 +1385,7 @@ impl RoleManager {
     pub async fn complete(&self, req: ChatRequest<'_>) -> Result<(String, CallReceipt), String> {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let receipt = self
-            .execute_chat(ChatRequest {
+            .execute_chat_with_fallback(ChatRequest {
                 stream: false,
                 chunk_tx: Some(tx),
                 ..req
@@ -1380,6 +1396,175 @@ impl RoleManager {
             full.push_str(&chunk);
         }
         Ok((full, receipt))
+    }
+
+    pub fn fallback_candidates(&self, role: &str, failed: &RoleOption) -> Vec<RoleOption> {
+        let Some(opts) = self.options.read().ok() else {
+            return Vec::new();
+        };
+        let Some(role_map) = opts.get(role) else {
+            return Vec::new();
+        };
+        let mut out: Vec<RoleOption> = Vec::new();
+
+        // 1. Reachable OpenAI-compatible (e.g. Groq / Google Gemini OpenAI) excluding the failed model and non-JSON `allam` when needed.
+        let compat_reachable = self.compat.read().ok().is_some_and(|c| {
+            !c.base_url.trim().is_empty()
+                && (self.compat_api_key().is_some()
+                    || c.base_url.contains("127.0.0.1")
+                    || c.base_url.contains("localhost"))
+        });
+        if compat_reachable {
+            let mut compat_cands: Vec<&RoleOption> = role_map
+                .values()
+                .filter(|o| {
+                    !o.disabled
+                        && o.key != failed.key
+                        && o.transport == "openai_compat"
+                        && is_chat_compat_model(&o.api_model)
+                        && (role != "memory_write"
+                            || !o.api_model.to_ascii_lowercase().contains("allam"))
+                })
+                .collect();
+            compat_cands.sort_by_key(|o| rank_compat_for_role(role, &o.api_model));
+            // Pick at most one fallback on the same compat transport if orig was compat, otherwise up to 2.
+            let limit = if failed.transport == "openai_compat" {
+                1
+            } else {
+                2
+            };
+            for pick in compat_cands.into_iter().take(limit) {
+                if role == "memory_write"
+                    && pick.api_model.to_ascii_lowercase().contains("gpt-oss-120b")
+                    && pick.base_url.to_ascii_lowercase().contains("api.groq.com")
+                    && !out.is_empty()
+                {
+                    continue;
+                }
+                out.push(pick.clone());
+            }
+        }
+
+        // 2. Local Ollama (always free, 0 quota dependency).
+        if failed.transport != "ollama" {
+            let ollama_configured = self
+                .ollama
+                .read()
+                .ok()
+                .is_some_and(|o| !o.base_url.trim().is_empty() && !o.models.is_empty());
+            if ollama_configured {
+                let mut ol_cands: Vec<&RoleOption> = role_map
+                    .values()
+                    .filter(|o| !o.disabled && o.key != failed.key && o.transport == "ollama")
+                    .collect();
+                ol_cands.sort_by_key(|o| {
+                    let b = parse_param_billions(&o.api_model).unwrap_or(3.0);
+                    let small_penalty = if b < 2.0 { 100 } else { 0 };
+                    (small_penalty, o.api_model.clone())
+                });
+                if let Some(pick) = ol_cands.first() {
+                    out.push((*pick).clone());
+                }
+            }
+        }
+
+        // 3. Free OpenRouter (:free) if an OpenRouter key is configured.
+        if failed.transport != "openrouter" && self.resolve_openrouter_key().is_some() {
+            let mut or_cands: Vec<&RoleOption> = role_map
+                .values()
+                .filter(|o| {
+                    !o.disabled
+                        && o.key != failed.key
+                        && o.transport == "openrouter"
+                        && is_free_openrouter_model(&o.api_model)
+                })
+                .collect();
+            or_cands.sort_by_key(|o| o.api_model.clone());
+            if let Some(pick) = or_cands.first() {
+                out.push((*pick).clone());
+            }
+        }
+
+        out
+    }
+
+    pub fn fallback_option_on_rate_limit(
+        &self,
+        role: &str,
+        failed: &RoleOption,
+    ) -> Option<RoleOption> {
+        self.fallback_candidates(role, failed).into_iter().next()
+    }
+
+    pub async fn execute_chat_with_fallback(
+        &self,
+        req: ChatRequest<'_>,
+    ) -> Result<CallReceipt, String> {
+        let orig_opt = req.opt.clone();
+        let http = req.http;
+        let messages = req.messages.clone();
+        let phase = req.phase;
+        let turn_id = req.turn_id;
+        let stream = req.stream;
+        let json_mode = req.json_mode;
+        let timeout = req.timeout;
+        let cancel = Arc::clone(&req.cancel);
+        let chunk_tx = req.chunk_tx.clone();
+        match self.execute_chat(req).await {
+            Ok(rcpt) => Ok(rcpt),
+            Err(err) => {
+                if cancel.load(Ordering::SeqCst)
+                    || !is_recoverable_provider_error(&err, &orig_opt.transport)
+                {
+                    return Err(err);
+                }
+                let candidates = self.fallback_candidates(phase, &orig_opt);
+                let mut last_err = err;
+                for fb_opt in candidates
+                    .into_iter()
+                    .filter(|o| !json_mode || !o.api_model.to_ascii_lowercase().contains("allam"))
+                    .take(2)
+                {
+                    eprintln!(
+                        "[brain] {phase} recoverable error on {} ({}) -> auto-fallback to {}",
+                        orig_opt.key,
+                        last_err.chars().take(120).collect::<String>(),
+                        fb_opt.key
+                    );
+                    let fb_timeout = match fb_opt.transport.as_str() {
+                        "ollama" => timeout.clamp(Duration::from_secs(45), Duration::from_secs(90)),
+                        "openai_compat" => timeout.max(Duration::from_secs(60)),
+                        _ => timeout,
+                    };
+                    match self
+                        .execute_chat(ChatRequest {
+                            http,
+                            opt: &fb_opt,
+                            messages: messages.clone(),
+                            phase,
+                            turn_id,
+                            stream,
+                            json_mode,
+                            timeout: fb_timeout,
+                            cancel: Arc::clone(&cancel),
+                            chunk_tx: chunk_tx.clone(),
+                        })
+                        .await
+                    {
+                        Ok(rcpt) => return Ok(rcpt),
+                        Err(next_err) => {
+                            if cancel.load(Ordering::SeqCst)
+                                || !is_recoverable_provider_error(&next_err, &fb_opt.transport)
+                            {
+                                return Err(next_err);
+                            }
+                            last_err = next_err;
+                        }
+                    }
+                }
+                Err(last_err)
+            }
+        }
     }
 
     pub async fn execute_chat(&self, req: ChatRequest<'_>) -> Result<CallReceipt, String> {
@@ -1460,15 +1645,7 @@ impl RoleManager {
                 {
                     obj.insert("reasoning_effort".into(), json!("low"));
                 }
-                let k = std::env::var("OPENAI_COMPAT_API_KEY")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| {
-                        read_env_var(
-                            &self.root.join("brain").join(".env"),
-                            "OPENAI_COMPAT_API_KEY",
-                        )
-                    });
+                let k = self.compat_api_key();
                 let chat_url = format!("{}/chat/completions", opt.base_url.trim_end_matches('/'));
                 (chat_url, k, b)
             }
@@ -1999,8 +2176,56 @@ impl RoleManager {
         })
     }
 
-    pub async fn compat_status(&self) -> Value {
+    pub async fn compat_status(&self, http: Option<&Client>, probe: bool) -> Value {
         let cfg = self.compat.read().map(|g| g.clone()).unwrap_or_default();
+        let key = self.compat_api_key();
+        let mut reachable: Option<bool> = None;
+        let mut error: Option<String> = None;
+        if let Ok(g) = self.compat_probe_cache.lock()
+            && let Some((at, cached_url, ok, cached_err)) = &*g
+            && cached_url == &cfg.base_url
+            && at.elapsed() < Duration::from_secs(15)
+        {
+            reachable = Some(*ok);
+            error = cached_err.clone();
+        }
+        if reachable.is_none()
+            && probe
+            && !cfg.base_url.trim().is_empty()
+            && let Some(client) = http
+        {
+            if let Err(err_msg) = check_local_address_if_http(&cfg.base_url) {
+                reachable = Some(false);
+                error = Some(err_msg);
+            } else {
+                let models_url = format!("{}/models", cfg.base_url.trim_end_matches('/'));
+                let mut req = client.get(&models_url).timeout(Duration::from_secs(3));
+                if let Some(ref k) = key {
+                    req = req.bearer_auth(k);
+                }
+                match req.send().await {
+                    Ok(r) if r.status().is_success() => {
+                        reachable = Some(true);
+                    }
+                    Ok(r) => {
+                        reachable = Some(false);
+                        error = Some(format!("HTTP {}", r.status().as_u16()));
+                    }
+                    Err(e) => {
+                        reachable = Some(false);
+                        error = Some(e.to_string().chars().take(160).collect());
+                    }
+                }
+            }
+            if let Ok(mut g) = self.compat_probe_cache.lock() {
+                *g = Some((
+                    Instant::now(),
+                    cfg.base_url.clone(),
+                    reachable.unwrap_or(false),
+                    error.clone(),
+                ));
+            }
+        }
         let mut in_use = BTreeMap::new();
         for &r in ROLES {
             if let Ok(opt) = self.selected(r)
@@ -2014,6 +2239,9 @@ impl RoleManager {
             "base_url": cfg.base_url,
             "models": cfg.models,
             "detected_at": cfg.detected_at,
+            "key_saved": key.is_some(),
+            "reachable": reachable,
+            "error": error,
             "in_use": in_use,
         })
     }
@@ -2027,8 +2255,13 @@ impl RoleManager {
         let base = compat_base_url(base_raw)?;
         check_local_address_if_http(&base)?;
         let models_url = format!("{}/models", base.trim_end_matches('/'));
+        let effective_key = new_key
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| self.compat_api_key());
         let mut req = http.get(&models_url).timeout(Duration::from_secs(10));
-        if let Some(k) = new_key.filter(|s| !s.is_empty()) {
+        if let Some(ref k) = effective_key {
             req = req.bearer_auth(k);
         }
         let resp = req
@@ -2053,7 +2286,7 @@ impl RoleManager {
                 models.push(json!({"name": id, "base_url": base}));
             }
         }
-        if let Some(k) = new_key.filter(|s| !s.is_empty()) {
+        if let Some(k) = new_key.map(str::trim).filter(|s| !s.is_empty()) {
             save_env_key(
                 &self.root.join("brain").join(".env"),
                 "OPENAI_COMPAT_API_KEY",
@@ -2062,7 +2295,7 @@ impl RoleManager {
         }
         let next = CompatConfig {
             base_url: base.clone(),
-            key_base_url: new_key.filter(|s| !s.is_empty()).map(|_| base),
+            key_base_url: effective_key.as_ref().map(|_| base.clone()),
             models,
             detected_at: Some(now_iso_utc()),
         };
@@ -2070,8 +2303,11 @@ impl RoleManager {
         if let Ok(mut g) = self.compat.write() {
             *g = next;
         }
+        if let Ok(mut g) = self.compat_probe_cache.lock() {
+            *g = Some((Instant::now(), base, true, None));
+        }
         self.rebuild_options()?;
-        Ok(self.compat_status().await)
+        Ok(self.compat_status(None, false).await)
     }
 
     pub async fn openrouter_free_status(&self) -> Value {
@@ -2219,7 +2455,9 @@ impl RoleManager {
                             && is_chat_compat_model(&o.api_model)
                     })
                     .collect();
-                candidates.sort_by_key(|o| compat_rank(&o.api_model, prefer_fast));
+                candidates.sort_by_key(|o| {
+                    rank_compat_for_role(if prefer_fast { "surface" } else { "deep" }, &o.api_model)
+                });
                 candidates.first().map(|o| o.key.clone())
             };
             let ollama_pick = |role: &str| -> Option<String> {
@@ -2242,8 +2480,21 @@ impl RoleManager {
             let reflection = compat_pick("reflection", false)
                 .or_else(|| ollama_pick("reflection"))
                 .unwrap_or_else(|| format!("reflection:openrouter:{model}"));
+            let memory_compat_pick = opts.get("memory_write").and_then(|rm| {
+                let mut cands: Vec<&RoleOption> = rm
+                    .values()
+                    .filter(|o| {
+                        !o.disabled
+                            && o.transport == "openai_compat"
+                            && is_chat_compat_model(&o.api_model)
+                            && !o.api_model.to_ascii_lowercase().contains("allam")
+                    })
+                    .collect();
+                cands.sort_by_key(|o| rank_compat_for_role("memory_write", &o.api_model));
+                cands.first().map(|o| o.key.clone())
+            });
             let memory_write = ollama_pick("memory_write")
-                .or_else(|| compat_pick("memory_write", false))
+                .or(memory_compat_pick)
                 .unwrap_or_else(|| format!("memory_write:openrouter:{model}"));
             sel.insert("surface".into(), surface);
             sel.insert("deep".into(), deep);
@@ -2295,21 +2546,83 @@ fn has_size_tag(lower: &str, tag: &str) -> bool {
     })
 }
 
-fn compat_rank(id: &str, prefer_fast: bool) -> (u8, &str) {
+fn is_recoverable_provider_error(err: &str, failed_transport: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    if lower == "cancelled" || lower.contains("aborted by user") {
+        return false;
+    }
+    lower.contains(" 429 ")
+        || lower.contains("http 429")
+        || lower.contains("rate limit")
+        || lower.contains("free-models-per-day")
+        || lower.contains("timeouterror")
+        || lower.contains("connectionerror")
+        || lower.contains("http 404")
+        || lower.contains("http 500")
+        || lower.contains("http 502")
+        || lower.contains("http 503")
+        || lower.contains("http 504")
+        || lower.contains("no allowed providers")
+        || lower.contains("provider returned error")
+        || (failed_transport == "openrouter" && lower.contains("http 402"))
+}
+
+fn rank_compat_for_role<'a>(role: &str, id: &'a str) -> (u8, &'a str) {
     let lower = id.to_ascii_lowercase();
-    let tier = if prefer_fast {
-        if has_size_tag(&lower, "llama-3.1-8b-instant") {
+    if lower.contains("allam") {
+        return (5, id);
+    }
+    if role == "memory_write" {
+        let is_reasoning_oss = lower.contains("gpt-oss");
+        let tier = if !is_reasoning_oss
+            && (has_size_tag(&lower, "27b")
+                || has_size_tag(&lower, "32b")
+                || has_size_tag(&lower, "70b")
+                || lower.contains("qwen"))
+        {
             0
-        } else if has_size_tag(&lower, "20b") || has_size_tag(&lower, "8b") {
+        } else if has_size_tag(&lower, "20b") || has_size_tag(&lower, "llama-3.1-8b-instant") {
             1
-        } else if has_size_tag(&lower, "27b") || has_size_tag(&lower, "70b") {
+        } else if !is_reasoning_oss {
             2
         } else {
+            // gpt-oss-120b on Groq has an 8000 TPM limit, risky for multi-job memory bursts.
+            4
+        };
+        return (tier, id);
+    }
+    compat_rank(id, role == "surface")
+}
+
+fn compat_rank(id: &str, prefer_fast: bool) -> (u8, &str) {
+    let lower = id.to_ascii_lowercase();
+    let is_reasoning_oss = lower.contains("gpt-oss");
+    let tier = if lower.contains("allam") {
+        5
+    } else if prefer_fast {
+        if has_size_tag(&lower, "llama-3.1-8b-instant") {
+            0
+        } else if !is_reasoning_oss
+            && (has_size_tag(&lower, "8b")
+                || has_size_tag(&lower, "27b")
+                || has_size_tag(&lower, "32b")
+                || has_size_tag(&lower, "70b"))
+        {
+            1
+        } else if is_reasoning_oss && has_size_tag(&lower, "20b") {
+            2
+        } else if is_reasoning_oss {
             3
+        } else {
+            4
         }
-    } else if has_size_tag(&lower, "120b") || has_size_tag(&lower, "70b") {
+    } else if !is_reasoning_oss
+        && (has_size_tag(&lower, "70b")
+            || has_size_tag(&lower, "27b")
+            || has_size_tag(&lower, "32b"))
+    {
         0
-    } else if has_size_tag(&lower, "27b") || has_size_tag(&lower, "32b") {
+    } else if has_size_tag(&lower, "120b") {
         1
     } else if has_size_tag(&lower, "20b") {
         2
@@ -2552,5 +2865,122 @@ mod tests {
             rm.selected("memory_write").unwrap().key,
             "memory_write:ollama:qwen2.5:3b"
         );
+    }
+
+    #[tokio::test]
+    async fn compat_status_probes_server_and_caches_reachability() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let srv = tokio::spawn(async move {
+            if let Ok((mut sock, _)) = listener.accept().await {
+                let mut buf = [0u8; 512];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"data":[{"id":"demo-model"}]}"#;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::create_dir_all(tmp.path().join("brain")).unwrap();
+        fs::write(
+            tmp.path().join("brain/.env"),
+            "OPENAI_COMPAT_API_KEY=gsk_demo\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("openai_compat.json"),
+            format!(r#"{{"base_url":"http://{addr}/v1","models":[{{"name":"demo-model"}}]}}"#),
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("llm_roles.json"),
+            r#"{"options":{"surface":[],"deep":[],"reflection":[],"memory_write":[]},"presets":[],"selections":{"surface":"surface:compat:demo-model","deep":"deep:compat:demo-model","reflection":"reflection:compat:demo-model","memory_write":"memory_write:compat:demo-model"}}"#,
+        )
+        .unwrap();
+        let meter = UsageMeter::open(tmp.path().join("usage.db"), json!({}), None, None).unwrap();
+        let rm = RoleManager::load(tmp.path(), meter).unwrap();
+        let http = Client::new();
+
+        let status = rm.compat_status(Some(&http), true).await;
+        assert_eq!(status["reachable"], true);
+        assert_eq!(status["key_saved"], true);
+        assert_eq!(status["error"], Value::Null);
+        let _ = srv.await;
+    }
+
+    #[test]
+    fn compat_rank_and_rate_limit_fallback_prefer_non_reasoning_surface() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::create_dir_all(tmp.path().join("brain")).unwrap();
+        fs::write(
+            tmp.path().join("brain/.env"),
+            "OPENAI_COMPAT_API_KEY=gsk_demo\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("openai_compat.json"),
+            r#"{"base_url":"https://api.groq.com/openai/v1","models":[{"name":"openai/gpt-oss-20b"},{"name":"qwen/qwen3.8-27b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("ollama.json"),
+            r#"{"base_url":"http://127.0.0.1:11434","models":[{"name":"qwen2.5:3b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("llm_roles.json"),
+            r#"{"options":{"surface":[],"deep":[],"reflection":[],"memory_write":[]},"presets":[],"selections":{"surface":"surface:openrouter:google/gemma-4-31b-it:free","deep":"deep:openrouter:google/gemma-4-31b-it:free","reflection":"reflection:openrouter:google/gemma-4-31b-it:free","memory_write":"memory_write:ollama:qwen2.5:3b"}}"#,
+        )
+        .unwrap();
+        let meter = UsageMeter::open(tmp.path().join("usage.db"), json!({}), None, None).unwrap();
+        let rm = RoleManager::load(tmp.path(), meter).unwrap();
+        let failed = rm.selected("surface").unwrap();
+        let fb = rm
+            .fallback_option_on_rate_limit("surface", &failed)
+            .expect("should pick Groq qwen/qwen3.8-27b fallback");
+        assert_eq!(fb.key, "surface:compat:qwen/qwen3.8-27b");
+    }
+
+    #[test]
+    fn memory_write_fallback_skips_allam_and_gpt_oss_120b_before_qwen() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::create_dir_all(tmp.path().join("brain")).unwrap();
+        fs::write(
+            tmp.path().join("brain/.env"),
+            "OPENAI_COMPAT_API_KEY=gsk_demo\n",
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("openai_compat.json"),
+            r#"{"base_url":"https://api.groq.com/openai/v1","models":[{"name":"allam-2-7b"},{"name":"openai/gpt-oss-120b"},{"name":"openai/gpt-oss-20b"},{"name":"qwen/qwen3.8-27b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("ollama.json"),
+            r#"{"base_url":"http://127.0.0.1:11434","models":[{"name":"qwen2.5:3b"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("llm_roles.json"),
+            r#"{"options":{"surface":[],"deep":[],"reflection":[],"memory_write":[]},"presets":[],"selections":{"surface":"surface:compat:qwen/qwen3.8-27b","deep":"deep:compat:qwen/qwen3.8-27b","reflection":"reflection:compat:qwen/qwen3.8-27b","memory_write":"memory_write:ollama:qwen2.5:3b"}}"#,
+        )
+        .unwrap();
+        let meter = UsageMeter::open(tmp.path().join("usage.db"), json!({}), None, None).unwrap();
+        let rm = RoleManager::load(tmp.path(), meter).unwrap();
+        let failed = rm.selected("memory_write").unwrap();
+        let fb = rm
+            .fallback_option_on_rate_limit("memory_write", &failed)
+            .expect("should pick Groq qwen/qwen3.8-27b for memory_write fallback");
+        assert_eq!(fb.key, "memory_write:compat:qwen/qwen3.8-27b");
     }
 }

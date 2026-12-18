@@ -348,7 +348,7 @@ impl VisionRelay {
         if let Ok(resp) = http
             .post(&url)
             .json(&body)
-            .timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(7))
             .send()
             .await
             && let Ok(data) = resp.json::<Value>().await
@@ -1461,11 +1461,20 @@ impl DialogMachine {
                     self.utt_speech_start_ms = Some(probe_start.unwrap_or(ts));
                     self.last_trigger_ms = None;
                     if let Some(tid) = self.committed_turn_id.clone() {
-                        self.tl_supersede(&tid, ts, self.protected, self.is_ai_speaking_now());
+                        let waiting_reply = !self.ai_end_received
+                            && !self.tts_first_audio_sent
+                            && self.tts_playing.is_none()
+                            && self.tts_inflight.is_none();
+                        if !waiting_reply {
+                            self.tl_supersede(&tid, ts, self.protected, self.is_ai_speaking_now());
+                            self.committed_turn_id = None;
+                            self.reset_tts_for_new_turn();
+                            self.buffered_proactive.clear();
+                        }
+                    } else {
+                        self.reset_tts_for_new_turn();
+                        self.buffered_proactive.clear();
                     }
-                    self.committed_turn_id = None;
-                    self.reset_tts_for_new_turn();
-                    self.buffered_proactive.clear();
                     while let Some(pf) = self.pre_buffer.pop_front() {
                         self.speech_frames.push(pf);
                     }
@@ -1483,7 +1492,14 @@ impl DialogMachine {
                 VadState::PostCommit => {
                     let was_protected = self.protected;
                     let ts = now_ms();
-                    if let Some(tid) = self.committed_turn_id.clone() {
+                    let waiting_reply = self.committed_turn_id.is_some()
+                        && !self.ai_end_received
+                        && !self.tts_first_audio_sent
+                        && self.tts_playing.is_none()
+                        && self.tts_inflight.is_none();
+                    if let Some(tid) = self.committed_turn_id.clone()
+                        && !waiting_reply
+                    {
                         self.tl_supersede(&tid, ts, was_protected, self.is_ai_speaking_now());
                     }
                     let clear_prev = was_protected
@@ -1509,10 +1525,12 @@ impl DialogMachine {
                     } else {
                         self.pre_buffer.clear();
                     }
-                    self.committed_turn_id = None;
-                    self.reset_tts_for_new_turn();
-                    self.buffered_proactive.clear();
-                    self.pending_chunks.clear();
+                    if !waiting_reply {
+                        self.committed_turn_id = None;
+                        self.reset_tts_for_new_turn();
+                        self.buffered_proactive.clear();
+                        self.pending_chunks.clear();
+                    }
                     self.last_partial.clear();
                     self.last_partial_raw.clear();
                     self.state = VadState::Speaking;
@@ -1555,8 +1573,8 @@ impl DialogMachine {
                     self.silence_frames += 1;
                     if self.silence_frames >= self.long_pause_frames() {
                         let online = self.hane.is_connected();
-                        self.do_commit(None).await;
-                        if online {
+                        let committed = self.do_commit(None).await;
+                        if online && committed {
                             self.state = VadState::PostCommit;
                         } else {
                             self.reset_utterance();
@@ -1603,28 +1621,33 @@ impl DialogMachine {
         self.sync_busy_flag();
     }
 
-    async fn run_asr(&self) -> (String, String, i64) {
+    async fn run_asr(&self) -> (String, String, i64, Option<String>) {
         if self.voiced_frames < MIN_VOICED_FRAMES {
-            return (String::new(), String::new(), 0);
+            return (String::new(), String::new(), 0, None);
         }
         // Keep trailing pause padding compact (~200 ms) so ASR never transcribes long dead air.
         let trim_tail = self.silence_frames.saturating_sub(6);
         let active_len = self.speech_frames.len().saturating_sub(trim_tail);
         if active_len < 6 {
-            return (String::new(), String::new(), 0);
+            return (String::new(), String::new(), 0, None);
         }
         let mut flat = Vec::with_capacity(active_len * FRAME_SAMPLES);
         for f in &self.speech_frames[..active_len] {
             flat.extend_from_slice(f);
         }
         let t0 = Instant::now();
-        let (clean, raw) = self
-            .st
-            .asr
-            .transcribe(&flat, "auto")
-            .await
-            .unwrap_or_default();
-        (clean, raw, t0.elapsed().as_millis() as i64)
+        match self.st.asr.transcribe(&flat, "auto").await {
+            Ok((clean, raw)) => (clean, raw, t0.elapsed().as_millis() as i64, None),
+            Err(err) => {
+                eprintln!("[speech] ASR transcribe failed: {err}");
+                (
+                    String::new(),
+                    String::new(),
+                    t0.elapsed().as_millis() as i64,
+                    Some(err),
+                )
+            }
+        }
     }
 
     async fn do_partial(&mut self, trigger_ms: i64) {
@@ -1666,9 +1689,9 @@ impl DialogMachine {
         false
     }
 
-    async fn do_commit(&mut self, cut_ms: Option<i64>) {
+    async fn do_commit(&mut self, cut_ms: Option<i64>) -> bool {
         if self.speech_frames.is_empty() {
-            return;
+            return false;
         }
         let mut text = self.last_partial.clone();
         let mut raw = self.last_partial_raw.clone();
@@ -1677,7 +1700,7 @@ impl DialogMachine {
 
         if !text.is_empty() && reuse_id.is_some() && self.duplicate_commit(&text) {
             self.send_ws(json!({"type": "commit", "text": "", "raw": raw, "ts": now_ms()}));
-            return;
+            return false;
         }
         if !text.is_empty()
             && let Some(rid) = reuse_id
@@ -1695,15 +1718,17 @@ impl DialogMachine {
             for (ev, data) in pending {
                 self.handle_committed_event(&ev, &rid, data).await;
             }
-            return;
+            return true;
         }
 
         let mut fresh_ms = None;
+        let mut asr_err = None;
         if text.is_empty() {
-            let (t, r, _) = self.run_asr().await;
+            let (t, r, _, err) = self.run_asr().await;
             fresh_ms = Some(now_ms());
             text = t;
             raw = r;
+            asr_err = err;
             self.last_commit_text = text.clone();
         }
         if is_trivial_utterance(&text) && self.my_partial_pending.is_none() {
@@ -1713,13 +1738,16 @@ impl DialogMachine {
             text.clear();
         }
         if !text.is_empty() {
+            let cms = now_ms();
+            if let Some(prev_tid) = self.committed_turn_id.clone() {
+                self.tl_supersede(&prev_tid, cms, false, self.is_ai_speaking_now());
+            }
             let tid = self.next_turn_id();
             self.committed_turn_id = Some(tid.clone());
             self.current_sent_id = Some(tid.clone());
             self.last_commit_at = Some(Instant::now());
             self.pending_chunks.clear();
             self.reset_tts_for_new_turn();
-            let cms = now_ms();
             self.tl_open_voice_round(&tid, cms, false, cut_ms, fresh_ms);
             self.send_ws(
                 json!({"type": "commit", "text": text, "raw": raw, "turn_id": tid, "ts": cms}),
@@ -1731,8 +1759,16 @@ impl DialogMachine {
             }
             self.send_hane_message(&for_hane, &tid, true, false, false)
                 .await;
+            true
         } else {
+            if let Some(err) = asr_err {
+                self.send_ws(json!({
+                    "type": "ai_error",
+                    "message": format!("Mic transcription error: {err}")
+                }));
+            }
             self.send_ws(json!({"type": "commit", "text": "", "raw": raw, "ts": now_ms()}));
+            false
         }
     }
 

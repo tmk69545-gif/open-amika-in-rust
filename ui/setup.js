@@ -9,11 +9,11 @@
   async function health() {
     const rows = $("healthRows");
     rows.replaceChildren();
-    const add = (state, name, meta) => rows.append(
+    const add = (state, name, meta, extra) => rows.append(
       el("div", { class: "health-row" },
         el("span", { class: "dot " + state }),
         el("span", { class: "name", text: name }),
-        el("span", { class: "meta", text: meta })));
+        el("span", { class: "meta", text: meta }, extra || null)));
     // brain (via speech proxy)
     try {
       const s = await getJSON("/api/build_f/status");
@@ -21,14 +21,29 @@
       const problems = Object.values(checks).reduce((a, list) => a + (Array.isArray(list) ? list.length : 0), 0);
       add(problems ? "warn" : "ok", "Brain", `${s.app || "?"} · templates ${problems ? problems + " warning(s)" : "OK"}`);
       const memory = s.memory || {};
+      const retryBtn = memory.blocked > 0 ? el("button", {
+        type: "button",
+        class: "btn small",
+        style: "margin-left:10px;",
+        text: `Retry ${memory.blocked} blocked`,
+        onclick: async (ev) => {
+          ev.currentTarget.disabled = true;
+          try {
+            const r = await postAction("/api/build_f/memory/requeue", "requeue-memory", { force: true });
+            toast(`Re-queued ${r.count || 0} blocked memory job(s) with automatic failover.`);
+            health();
+          } catch (err) { toast(String(err.message || err), true); }
+        },
+      }) : null;
       add(memory.degraded ? "warn" : "ok", "Memory",
-        `${memory.events != null ? memory.events + " conversations" : "—"} · ${memory.facts != null ? memory.facts + " facts" : "—"}${memory.pending ? " · " + memory.pending + " pending" : ""}`);
+        `${memory.events != null ? memory.events + " conversations" : "—"} · ${memory.facts != null ? memory.facts + " facts" : "—"}${memory.blocked ? " · " + memory.blocked + " blocked" : ""}${memory.pending ? " · " + memory.pending + " pending" : ""}`, retryBtn);
       setNavDot(0, "ok");
     } catch (error) { add("err", "Brain", String(error.message || error)); setNavDot(0, "err"); }
     // speech
     try {
       const h = await getJSON("/health");
-      add("ok", "Speech / STT", `${h.device || "?"} · cuda ${h.cuda_available ? "✓ " + (h.gpu_name || "") : "✗ (cpu)"}`);
+      const sttMeta = h.cuda_available ? `${h.device || "?"} · cuda ✓ ${h.gpu_name || ""}` : (h.asr_label ? `${h.asr_mode || "cloud"} ✓ (${h.asr_label})` : `${h.device || "?"} · cuda ✗ (cpu)`);
+      add("ok", "Speech / STT", sttMeta);
       setNavDot(1, "ok");
     } catch (error) { add("err", "Speech / STT", String(error.message || error)); setNavDot(1, "err"); }
     // tts (1. Authentic MekaHime_Amika GPU, 2. OpenRouter Cloud Speech, 3. Zero-GPU Browser Instant Voice)

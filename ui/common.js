@@ -225,8 +225,12 @@
       const problems = Object.values(checks).reduce((a, list) => a + (Array.isArray(list) ? list.length : 0), 0);
       add(problems ? "warn" : "ok", "Brain", problems ? problems + " template warning(s) — Setup → Personality" : (s.app || "online"));
       const memory = s.memory || {};
-      if (memory.degraded) add("warn", "Memory", "running degraded — see Setup → System health");
-      else add("ok", "Memory", (memory.events != null ? memory.events + " conversations" : "ready"));
+      if (memory.degraded) {
+        const reason = memory.blocked ? (memory.blocked + " blocked job(s) — Setup → Retry blocked") : "running degraded — see Setup → System health";
+        add("warn", "Memory", reason);
+      } else {
+        add("ok", "Memory", (memory.events != null ? memory.events + " conversations" : "ready"));
+      }
     } catch (error) { add("err", "Brain", "not answering — is OpenAmika running? (./run.sh)"); }
     // her brain's provider per role: a cloud role needs the OpenRouter key; a local role needs Ollama up
     let usesCloud = true, usesOnlyFreeOr = false, usesOllama = false, usesCompat = false, localModels = [];
@@ -279,7 +283,8 @@
     // speech / STT
     try {
       const h = await getJSON("/health");
-      add(h.cuda_available ? "ok" : "warn", "Speech / STT", h.cuda_available ? (h.gpu_name || "cuda") : "running on CPU (slow)");
+      const asrOk = !!(h.cuda_available || h.asr_ready || h.asr_mode === "cloud" || h.asr_mode === "http");
+      add(asrOk ? "ok" : "warn", "Speech / STT", h.cuda_available ? (h.gpu_name || "cuda") : (h.asr_label || "running on CPU (slow)"));
     } catch (_) { add("err", "Speech / STT", "gateway not answering"); }
     // TTS
     try {

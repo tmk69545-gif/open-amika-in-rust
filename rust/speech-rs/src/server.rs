@@ -365,6 +365,10 @@ pub fn build_router(state: AppState, guard_cfg: LocalGuardConfig) -> Router {
             get(get_build_f_conversation).post(post_build_f_conversation),
         )
         .route("/api/build_f/meter/reset", post(post_build_f_meter_reset))
+        .route(
+            "/api/build_f/memory/requeue",
+            post(post_build_f_memory_requeue),
+        )
         .route("/api/build_f/wipe", post(post_build_f_wipe))
         .route("/api/build_f/reset", post(post_build_f_reset))
         .route("/api/build_f/forget", post(post_build_f_forget))
@@ -440,8 +444,14 @@ pub fn build_router(state: AppState, guard_cfg: LocalGuardConfig) -> Router {
         .with_state(state)
 }
 
-async fn get_health() -> Json<Value> {
-    Json(json!({"status": "ok"}))
+async fn get_health(State(st): State<AppState>) -> Json<Value> {
+    let (asr_mode, asr_label) = st.asr.status_label();
+    Json(json!({
+        "status": "ok",
+        "asr_mode": asr_mode,
+        "asr_label": asr_label,
+        "asr_ready": asr_mode != "idle",
+    }))
 }
 
 async fn get_preflight(State(st): State<AppState>) -> Json<Value> {
@@ -2146,6 +2156,36 @@ async fn post_build_f_meter_reset(State(st): State<AppState>, h: HeaderMap, b: B
             max_body: 8192,
             check_busy: true,
             timeout_s: 10,
+            use_messengers_lock: false,
+        },
+    )
+    .await
+}
+
+async fn post_build_f_memory_requeue(
+    State(st): State<AppState>,
+    h: HeaderMap,
+    b: Bytes,
+) -> Response {
+    proxy_control(
+        &st,
+        &h,
+        b,
+        ControlSpec {
+            base: &st.hane_url,
+            route: "/api/build_f/memory/requeue",
+            action: "requeue-memory",
+            fields: &[
+                "ok",
+                "count",
+                "requeued",
+                "skipped",
+                "flush_started",
+                "memory",
+            ],
+            max_body: 4096,
+            check_busy: true,
+            timeout_s: 15,
             use_messengers_lock: false,
         },
     )

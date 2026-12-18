@@ -45,7 +45,7 @@ impl Default for AdaptiveEnergyVad {
 impl AdaptiveEnergyVad {
     pub fn new() -> Self {
         Self {
-            noise_rms: 0.012,
+            noise_rms: 0.005,
             smooth_prob: 0.0,
         }
     }
@@ -53,7 +53,7 @@ impl AdaptiveEnergyVad {
 
 impl VadDetector for AdaptiveEnergyVad {
     fn reset(&mut self) {
-        self.noise_rms = 0.012;
+        self.noise_rms = 0.005;
         self.smooth_prob = 0.0;
     }
 
@@ -72,14 +72,14 @@ impl VadDetector for AdaptiveEnergyVad {
             }
         }
         let zcr_ratio = zcr as f32 / frame.len() as f32;
-        let ratio = rms / self.noise_rms.max(0.008);
-        let raw_score = if rms < 0.024 || peak < 0.065 || !(0.008..=0.44).contains(&zcr_ratio) {
+        let ratio = rms / self.noise_rms.max(0.003);
+        let raw_score = if rms < 0.008 || peak < 0.026 || !(0.008..=0.48).contains(&zcr_ratio) {
             0.04
         } else {
-            ((ratio - 2.1) / 2.4).clamp(0.0, 1.0)
+            ((ratio - 1.8) / 1.8).clamp(0.0, 1.0)
         };
         if raw_score < 0.55 || rms < self.noise_rms * 2.2 {
-            self.noise_rms = (self.noise_rms * 0.94 + rms * 0.06).clamp(0.005, 0.06);
+            self.noise_rms = (self.noise_rms * 0.94 + rms * 0.06).clamp(0.0025, 0.05);
         }
         self.smooth_prob = self.smooth_prob * 0.35 + raw_score * 0.65;
         self.smooth_prob
@@ -91,6 +91,9 @@ pub type AsrFuture<'a> =
 
 pub trait AsrBackend: Send + Sync {
     fn transcribe<'a>(&'a self, audio_16k: &'a [f32], lang: &'a str) -> AsrFuture<'a>;
+    fn status_label(&self) -> (&'static str, &'static str) {
+        ("idle", "cpu")
+    }
 }
 
 /// Optional HTTP ASR client forwarding 16 kHz WAV audio to an external local ASR
@@ -221,46 +224,78 @@ impl OpenAiCompatAsrBackend {
     }
 }
 
+fn compat_asr_models(primary: &str, endpoint_url: &str) -> Vec<String> {
+    let mut models = vec![primary.to_string()];
+    if endpoint_url.to_ascii_lowercase().contains("api.groq.com") {
+        let alt = if primary == "whisper-large-v3-turbo" {
+            "whisper-large-v3"
+        } else {
+            "whisper-large-v3-turbo"
+        };
+        if alt != primary {
+            models.push(alt.to_string());
+        }
+    }
+    models
+}
+
 impl AsrBackend for OpenAiCompatAsrBackend {
+    fn status_label(&self) -> (&'static str, &'static str) {
+        ("cloud", "Groq whisper-large-v3-turbo · pure Rust")
+    }
+
     fn transcribe<'a>(&'a self, audio_16k: &'a [f32], lang: &'a str) -> AsrFuture<'a> {
         Box::pin(async move {
             let rms = sample_rms(audio_16k);
             let peak = sample_peak(audio_16k);
-            if audio_16k.len() < (TARGET_FS as usize / 4) || rms < 0.014 || peak < 0.055 {
+            if audio_16k.len() < (TARGET_FS as usize / 4) || rms < 0.005 || peak < 0.018 {
                 return Ok((String::new(), String::new()));
             }
             let wav = encode_pcm16_wav(audio_16k, TARGET_FS)?;
-            let part = reqwest::multipart::Part::bytes(wav)
-                .file_name("audio.wav")
-                .mime_str("audio/wav")
-                .map_err(|e| e.to_string())?;
-            let mut form = reqwest::multipart::Form::new()
-                .part("file", part)
-                .text("model", self.model.clone())
-                .text("response_format", "json")
-                .text("temperature", "0");
             let norm_lang = lang.trim().to_ascii_lowercase();
-            if !matches!(norm_lang.as_str(), "" | "auto" | "mixed") {
-                form = form.text("language", norm_lang);
-            }
-            let resp = self
-                .client
-                .post(&self.endpoint_url)
-                .bearer_auth(&self.api_key)
-                .multipart(form)
-                .send()
-                .await
-                .map_err(|e| format!("compat asr request: {e}"))?;
-            if !resp.status().is_success() {
+            let models = compat_asr_models(&self.model, &self.endpoint_url);
+            let mut last_err = String::from("compat asr failed");
+            for (idx, model_name) in models.iter().enumerate() {
+                let part = reqwest::multipart::Part::bytes(wav.clone())
+                    .file_name("audio.wav")
+                    .mime_str("audio/wav")
+                    .map_err(|e| e.to_string())?;
+                let mut form = reqwest::multipart::Form::new()
+                    .part("file", part)
+                    .text("model", model_name.clone())
+                    .text("response_format", "json")
+                    .text("temperature", "0");
+                if !matches!(norm_lang.as_str(), "" | "auto" | "mixed") {
+                    form = form.text("language", norm_lang.clone());
+                }
+                let resp = self
+                    .client
+                    .post(&self.endpoint_url)
+                    .bearer_auth(&self.api_key)
+                    .multipart(form)
+                    .send()
+                    .await
+                    .map_err(|e| format!("compat asr request: {e}"))?;
+                if resp.status().is_success() {
+                    let val: Value = resp.json().await.map_err(|e| e.to_string())?;
+                    let text = val.get("text").and_then(Value::as_str).unwrap_or("");
+                    let cleaned = filter_compat_asr_text(text, rms, peak);
+                    return Ok((cleaned.clone(), cleaned));
+                }
                 let status = resp.status();
                 let snippet = resp.text().await.unwrap_or_default();
                 let short: String = snippet.chars().take(180).collect();
-                return Err(format!("compat asr HTTP {status}: {short}"));
+                last_err = format!("compat asr HTTP {status}: {short}");
+                if status.as_u16() == 429 && idx + 1 < models.len() {
+                    eprintln!(
+                        "[speech] {model_name} hit HTTP 429; failing over to {}",
+                        models[idx + 1]
+                    );
+                    continue;
+                }
+                return Err(last_err);
             }
-            let val: Value = resp.json().await.map_err(|e| e.to_string())?;
-            let text = val.get("text").and_then(Value::as_str).unwrap_or("");
-            let cleaned = filter_compat_asr_text(text, rms, peak);
-            Ok((cleaned.clone(), cleaned))
+            Err(last_err)
         })
     }
 }
@@ -279,6 +314,10 @@ impl HttpAsrBackend {
 }
 
 impl AsrBackend for HttpAsrBackend {
+    fn status_label(&self) -> (&'static str, &'static str) {
+        ("http", "External ASR server")
+    }
+
     fn transcribe<'a>(&'a self, audio_16k: &'a [f32], lang: &'a str) -> AsrFuture<'a> {
         Box::pin(async move {
             let wav = encode_pcm16_wav(audio_16k, TARGET_FS)?;
@@ -769,6 +808,23 @@ mod tests {
             p_voice = vad.speech_prob(&voice);
         }
         assert!(p_voice >= 0.6);
+
+        let mut quiet_vad = AdaptiveEnergyVad::new();
+        let room = vec![0.002f32; FRAME_SAMPLES];
+        for _ in 0..20 {
+            assert!(quiet_vad.speech_prob(&room) < 0.3);
+        }
+        let quiet_voice: Vec<f32> = (0..FRAME_SAMPLES)
+            .map(|i| 0.036 * ((i as f32 * 0.14).sin()))
+            .collect();
+        let mut p_quiet = 0.0;
+        for _ in 0..4 {
+            p_quiet = quiet_vad.speech_prob(&quiet_voice);
+        }
+        assert!(
+            p_quiet >= 0.6,
+            "quiet laptop mic voice (peak 0.036) should trigger VAD, got {p_quiet}"
+        );
     }
 
     #[test]
@@ -807,5 +863,12 @@ mod tests {
             "https://api.groq.com/openai/v1/audio/transcriptions"
         );
         assert_eq!(backend.model, "whisper-large-v3-turbo");
+        assert_eq!(
+            compat_asr_models(&backend.model, &backend.endpoint_url),
+            vec![
+                "whisper-large-v3-turbo".to_string(),
+                "whisper-large-v3".to_string()
+            ]
+        );
     }
 }

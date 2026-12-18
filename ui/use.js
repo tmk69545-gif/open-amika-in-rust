@@ -393,6 +393,7 @@
 
   async function camStart() {
     if (camActive || camStarting) return;
+    if (!wsWanted) connect();
     const request = ++camRequest;
     camStarting = true;
     let vision = null;
@@ -867,6 +868,9 @@
       if (ws !== socket) return;
       setPowerUI("Online", "connected · " + (micActive ? "mic live" : "text & mic ready"));
       ws.send(JSON.stringify({ type: "settings", voice_output: $("voiceOutToggle").checked }));
+      if (micActive && micCtx) {
+        ws.send(JSON.stringify({ type: "hello", sample_rate: TARGET_SR, source_rate: micCtx.sampleRate }));
+      }
       pollStatus();
     };
     ws.onclose = () => {
@@ -925,6 +929,9 @@ class PCMPusher extends AudioWorkletProcessor {
     this.ratio = this.srcRate / this.dstRate;
     this._out = new Int16Array(this.frameSize);
     this._outOff = 0;
+    this._pos = 0;
+    this._prev = 0;
+    this._hasPrev = false;
   }
   _pushSample(f){
     let s = Math.max(-1, Math.min(1, f));
@@ -943,14 +950,26 @@ class PCMPusher extends AudioWorkletProcessor {
       for(let i=0;i<ch.length;i++) this._pushSample(ch[i]);
       return true;
     }
-    let pos = 0;
     const step = this.ratio;
+    let pos = this._pos;
+    if(this._hasPrev){
+      while(pos < 0){
+        const frac = pos + 1;
+        this._pushSample(this._prev * (1 - frac) + ch[0] * frac);
+        pos += step;
+      }
+    } else {
+      while(pos < 0) pos += step;
+    }
     while(pos < ch.length - 1){
       const i = pos | 0;
       const frac = pos - i;
       this._pushSample(ch[i] * (1 - frac) + ch[i+1] * frac);
       pos += step;
     }
+    this._prev = ch[ch.length - 1];
+    this._hasPrev = true;
+    this._pos = pos - ch.length;
     return true;
   }
 }
@@ -985,6 +1004,9 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     try {
       try { micCtx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: TARGET_SR }); }
       catch (_) { micCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      if (micCtx.state === "suspended") {
+        await micCtx.resume();
+      }
       await micCtx.audioWorklet.addModule(moduleURL);
     } catch (error) {
       if (request === micRequest) micFailed("AudioWorklet failed: " + error.message);
@@ -1603,6 +1625,9 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         }
         // the provider's own first line ("OpenRouter (HTTP 402): Insufficient credits … — OpenRouter is prepaid: …")
         // stays in the chat log, where her reply would have been; the toast only points at it
+        if (msg.message && /another tab/i.test(msg.message) && micActive) {
+          stopMic(true);
+        }
         chatAdd("sys", "Error", msg.message || "She hit an error.");
         toast(msg.provider ? "Her model provider refused the reply — see the chat." : (msg.message || "She hit an error."), true);
         break;

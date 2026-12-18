@@ -322,10 +322,10 @@ impl BrainState {
                 let handle = tokio::runtime::Handle::try_current()
                     .map_err(|_| "no tokio runtime".to_string())?;
                 let chunk_id = events.first().map(|e| e.id.as_str()).unwrap_or("chunk-0");
-                let mem_timeout = if matches!(opt.transport.as_str(), "ollama" | "openai_compat") {
-                    Duration::from_secs(180)
-                } else {
-                    Duration::from_secs(60)
+                let mem_timeout = match opt.transport.as_str() {
+                    "ollama" => Duration::from_secs(45),
+                    "openai_compat" => Duration::from_secs(60),
+                    _ => Duration::from_secs(60),
                 };
                 let (raw, _) = tokio::task::block_in_place(|| {
                     handle.block_on(roles.complete(ChatRequest {
@@ -819,7 +819,7 @@ async fn execute_turn_stages(
     });
 
     let surf_rcpt = roles
-        .execute_chat(ChatRequest {
+        .execute_chat_with_fallback(ChatRequest {
             http: &st.http,
             opt: &surface_opt,
             messages: surf_msgs,
@@ -964,7 +964,7 @@ async fn execute_turn_stages(
             Duration::from_secs(90)
         };
         let deep_rcpt = roles
-            .execute_chat(ChatRequest {
+            .execute_chat_with_fallback(ChatRequest {
                 http: &st.http,
                 opt: &deep_opt,
                 messages: deep_msgs,
@@ -1172,6 +1172,7 @@ fn compact_cpu_surface_messages(args: CompactSurfaceArgs<'_>) -> Vec<Value> {
         "You are {persona}, an affectionate, witty, lively anime shrine-maiden companion talking with {user} at {place} (local time: {now}).\n\
          Stay in character as {persona}: warm, natural, playful, attentive, never stiff or robotic.\n\
          Reply in 1 short spoken sentence (under 20 words) matching {user}'s language.\n\
+         If the message appends a camera visual note like '(on the video call you can see: ...)' or '（你在视频中看到：...）', that IS your live webcam view—you CAN see them, so react naturally to what you see without ever saying you cannot see the video.\n\
          If {user} speaks Hindi (Devanagari or Hinglish), understand Hindi completely and reply warmly in Romanized Hinglish or simple English using Latin letters ONLY (never Devanagari script, so TTS voice pronounces cleanly).\n\
          If the question needs deeper thought, still give a quick natural reaction and set mode: say+think (otherwise mode: say).\n\
          Always output EXACTLY these 4 lines (no markdown, no extra text):\n\
@@ -1215,6 +1216,7 @@ fn compact_deep_messages(args: CompactDeepArgs<'_>) -> Vec<Value> {
     let mut sys = format!(
         "You are {persona}, an affectionate, witty, lively anime shrine-maiden companion talking with {user} at {place} (local time: {now}).\n\
          Respond naturally in spoken language matching {lang} (no markdown, 1-2 crisp spoken sentences).\n\
+         If the message appends '(on the video call you can see: ...)' or '（你在视频中看到：...）', that IS your live webcam view—react to what you see directly rather than saying you cannot see the camera.\n\
          If {user} speaks Hindi or Hinglish (lang=hi), understand Hindi fully and answer in natural Romanized Hinglish or simple English using Latin letters ONLY (never Devanagari script).\n\
          Format strictly as:\n\
          我心想：<brief 1-sentence inner thought>\n\
@@ -1451,7 +1453,7 @@ async fn get_compat_status(State(st): State<Arc<BrainState>>) -> Response {
         )
             .into_response();
     };
-    Json(roles.compat_status().await).into_response()
+    Json(roles.compat_status(Some(&st.http), true).await).into_response()
 }
 
 async fn post_compat_detect(

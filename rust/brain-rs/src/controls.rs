@@ -821,7 +821,7 @@ pub async fn get_status(State(st): State<Arc<BrainState>>) -> Response {
         None => json!({}),
     };
     let compat = match st.roles {
-        Some(ref r) => r.compat_status().await,
+        Some(ref r) => r.compat_status(Some(&st.http), false).await,
         None => json!({}),
     };
     let cfg = st
