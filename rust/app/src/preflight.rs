@@ -505,6 +505,17 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
         .and_then(|s| s.get("browser_tts"))
         .and_then(Value::as_bool)
         == Some(true);
+    let openrouter_tts = settings
+        .as_ref()
+        .and_then(|s| s.get("openrouter_tts"))
+        .and_then(Value::as_bool)
+        == Some(true)
+        && has_real_openrouter_key(root);
+    let openrouter_tts_model = settings
+        .as_ref()
+        .and_then(|s| s.get("openrouter_tts_model"))
+        .and_then(Value::as_str)
+        .unwrap_or("fish-audio/s3-pro:free");
     let tts_label = if tts_on {
         let ext_ok = settings
             .as_ref()
@@ -517,11 +528,17 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
             "enabled (openamika-tts :8002)".to_string()
         }
     } else if let Some(ref remote) = tts_remote {
-        if browser_tts {
-            format!("remote GPU ({remote}) + instant browser fallback")
+        if openrouter_tts {
+            format!("remote MekaHime GPU ({remote}) + OpenRouter {openrouter_tts_model} fallback")
+        } else if browser_tts {
+            format!("remote MekaHime GPU ({remote}) + instant browser fallback")
         } else {
-            format!("remote GPU ({remote})")
+            format!("remote MekaHime GPU ({remote})")
         }
+    } else if openrouter_tts && browser_tts {
+        format!("enabled (OpenRouter {openrouter_tts_model} + Zero-GPU instant fallback)")
+    } else if openrouter_tts {
+        format!("enabled (OpenRouter {openrouter_tts_model})")
     } else if browser_tts {
         "enabled (Zero-GPU Instant Browser Voice · <0.2s · unlimited)".to_string()
     } else {

@@ -718,6 +718,7 @@
   // current turn's id; audio tagged for another turn is dropped (classic-console guard)
   let ttsTurnBase = "";
   let browserTtsEnabled = false, browserVoiceEpoch = 0, serverTtsTurnSeen = "", browserSpeechUnlocked = false;
+  let lastTurnFallbackLine = "", lastTurnFallbackTone = null;
   let cachedSpeechVoices = ("speechSynthesis" in window) ? (window.speechSynthesis.getVoices() || []) : [];
   if ("speechSynthesis" in window && typeof window.speechSynthesis.addEventListener === "function") {
     window.speechSynthesis.addEventListener("voiceschanged", () => {
@@ -1469,6 +1470,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         resetEmote();
         ttsTurnBase = "";
         serverTtsTurnSeen = "";
+        lastTurnFallbackLine = "";
+        lastTurnFallbackTone = null;
         $("hudSay").textContent = "";
         $("hudHear").textContent = "…";
         break;
@@ -1482,6 +1485,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           // the voice path already stopped at speech_start)
           ttsTurnBase = msg.turn_id || "";
           serverTtsTurnSeen = "";
+          lastTurnFallbackLine = "";
+          lastTurnFallbackTone = null;
           stopBrowserVoice();
           avatar.flush();
           resetEmote();
@@ -1498,6 +1503,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         if (msg.proactive && msg.turn_id) {
           ttsTurnBase = msg.turn_id;
           serverTtsTurnSeen = "";
+          lastTurnFallbackLine = "";
+          lastTurnFallbackTone = null;
           stopBrowserVoice();
           avatar.flush();
           resetEmote();
@@ -1506,7 +1513,11 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         break;
       case "ai_surface_done": {
         const line = msg.reply || msg.speech || "";
-        if (line) chatAdd("her", "Amika", line);
+        if (line) {
+          chatAdd("her", "Amika", line);
+          lastTurnFallbackLine = line;
+          lastTurnFallbackTone = msg.tone || null;
+        }
         if (msg.tone) avatar.surfaceEmotion(msg.tone);
         emote.deepExpected = msg.mode === "say+think" || msg.mode === "think";   // the deep layer is up next
         if (msg.surface_tts_done) {
@@ -1519,7 +1530,10 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         const spoken = Array.isArray(msg.segments)
           ? msg.segments.map((s) => s.text).join(" ")
           : (msg.speech || "");
-        if (spoken) chatAdd("her", "Amika", spoken, msg.thought ? "心想 · " + msg.thought : null);
+        if (spoken) {
+          chatAdd("her", "Amika", spoken, msg.thought ? "心想 · " + msg.thought : null);
+          lastTurnFallbackLine = spoken;
+        }
         if (spoken && msg.deep_tts_done !== false && !serverTtsTurnSeen && emote.queuedOther === 0 && !emote.playingKind) {
           speakBrowserVoice(spoken, null, true);
         }
@@ -1585,6 +1599,10 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         break;
       case "tts_error":
         if (msg.surface_last) surfaceClosed();         // the surface's final sentence failed: nothing left to wait for
+        if (browserTtsEnabled && !serverTtsTurnSeen && lastTurnFallbackLine) {
+          speakBrowserVoice(lastTurnFallbackLine, lastTurnFallbackTone, false);
+          lastTurnFallbackLine = "";
+        }
         toast("TTS: " + (msg.error || "error"), true);
         break;
       case "memory_wiped":

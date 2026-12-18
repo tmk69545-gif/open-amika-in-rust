@@ -31,26 +31,35 @@
       add("ok", "Speech / STT", `${h.device || "?"} · cuda ${h.cuda_available ? "✓ " + (h.gpu_name || "") : "✗ (cpu)"}`);
       setNavDot(1, "ok");
     } catch (error) { add("err", "Speech / STT", String(error.message || error)); setNavDot(1, "err"); }
-    // tts (Cloud/Local GPU OR Zero-GPU Browser Instant Voice)
+    // tts (1. Authentic MekaHime_Amika GPU, 2. OpenRouter Cloud Speech, 3. Zero-GPU Browser Instant Voice)
     const gStatus = await getJSON("/api/guide/status").catch(() => ({}));
     try {
       const p = await getJSON("/api/tts_probe");
       const browserOn = !!gStatus.browser_tts;
+      const orSpeech = !!p.openrouter_tts_ready;
       const ttsState = (p.ok || browserOn) ? "ok" : "err";
-      const ttsMeta = p.ok
-        ? `${p.url || "server"} · ${p.character || "Amika"}${browserOn ? " (+ instant fallback)" : ""}`
+      const ttsMeta = p.remote_ok
+        ? `${p.url || "server"} · ${p.character || "MekaHime_Amika"}` + (orSpeech ? ` (+ ${p.openrouter_tts_model} fallback)` : browserOn ? " (+ instant fallback)" : "")
+        : orSpeech
+        ? `OpenRouter Cloud (${p.openrouter_tts_model || "fish-audio/s3-pro:free"})${browserOn ? " + instant fallback" : ""}`
         : browserOn
         ? "Zero-GPU Instant Voice (<0.2s · Phone + PC · Unlimited)"
         : `${p.url || "not set"} · ${p.character || "MekaHime_Amika"} · ${p.error || "unreachable"}`;
       add(ttsState, "TTS", ttsMeta);
-      $("ttsUrlShow").textContent = p.url || (browserOn ? "Zero-GPU Instant Voice (browser)" : "—");
+      $("ttsUrlShow").textContent = p.remote_ok
+        ? p.url
+        : orSpeech
+        ? `OpenRouter Cloud (${p.openrouter_tts_model})`
+        : p.url || (browserOn ? "Zero-GPU Instant Voice (browser)" : "—");
       $("ttsCharShow").textContent = p.character || "MekaHime_Amika";
       $("ttsDot").className = "dot " + ttsState;
-      $("ttsDotNote").textContent = p.ok
-        ? (browserOn ? "GPU server online (+ instant fallback)" : "reachable")
+      $("ttsDotNote").textContent = p.remote_ok
+        ? "Authentic MekaHime_Amika GPU online"
+        : orSpeech
+        ? "OpenRouter Cloud Voice active" + (browserOn ? " (+ instant fallback)" : "")
         : browserOn
         ? "Instant Zero-GPU voice active (<0.2s)"
-        : "not active — click 1-Click Enable Instant Voice below (or connect Kaggle/Colab GPU)";
+        : "not active — add Kaggle/Colab Amika URL, enable OpenRouter Voice, or click Instant Voice";
       setNavDot(2, ttsState);
       syncQuickSetupControls(gStatus, p);
     } catch (_) {
@@ -90,17 +99,31 @@
 
   function syncQuickSetupControls(g, ttsProbe) {
     const browserOn = !!g.browser_tts;
+    const orTtsOn = !!g.openrouter_tts;
+    const orKeyOk = !!g.openrouter_key_saved;
     if ($("setupCompleteBtn")) {
       $("setupCompleteBtn").textContent = g.first_time
         ? "Complete Setup & Meet Amika →"
         : "Open Chat (/use) →";
+    }
+    if ($("openrouterTtsModel") && g.openrouter_tts_model) {
+      $("openrouterTtsModel").value = g.openrouter_tts_model;
+    }
+    if ($("openrouterTtsToggleBtn")) {
+      $("openrouterTtsToggleBtn").dataset.enabled = orTtsOn ? "1" : "0";
+      $("openrouterTtsToggleBtn").textContent = orTtsOn
+        ? "Disable OpenRouter Cloud Voice"
+        : "Enable OpenRouter Cloud Voice";
+      $("openrouterTtsToggleBtn").classList.toggle("primary", !!(orKeyOk && !orTtsOn));
+      $("openrouterTtsStatus").textContent = orTtsOn
+        ? (orKeyOk ? `Active ✓ (${g.openrouter_tts_model || "fish-audio/s3-pro:free"})` : "Enabled, but paste OPENROUTER_API_KEY in Brain first")
+        : (orKeyOk ? "Off (OpenRouter key ready)" : "Off (needs OpenRouter key)");
     }
     if ($("browserTtsToggleBtn")) {
       $("browserTtsToggleBtn").dataset.enabled = browserOn ? "1" : "0";
       $("browserTtsToggleBtn").textContent = browserOn
         ? "Disable Zero-GPU Instant Voice"
         : "1-Click Enable Instant Voice";
-      $("browserTtsToggleBtn").classList.toggle("primary", !browserOn);
       $("browserTtsStatus").textContent = browserOn
         ? "Active ✓ (<0.2s · Phone + PC · Unlimited)"
         : "Off (click button for instant zero-GPU voice)";
@@ -110,19 +133,23 @@
     }
     if ($("ttsUrlSaveStatus")) {
       $("ttsUrlSaveStatus").textContent = g.tts_url
-        ? (ttsProbe && ttsProbe.ok)
+        ? (ttsProbe && ttsProbe.remote_ok)
           ? `Online ✓ (${ttsProbe.character || "MekaHime_Amika"})`
           : "Saved, waiting for Kaggle/Colab tunnel"
-        : "Optional (Zero-GPU voice works without it)";
+        : "Optional (needed only for authentic GPU MekaHime_Amika)";
     }
     if ($("visEnabled")) {
       $("visEnabled").checked = !!g.vision_enabled;
+      if (!$("visEndpoint").value.trim() && g.vision_endpoint_url) {
+        $("visEndpoint").value = g.vision_endpoint_url;
+      }
       if (!$("visModel").value.trim()) {
         $("visModel").value = g.vision_model || "qwen/qwen3.8-27b";
       }
       $("visMode").value = g.vision_mode === "live" ? "live" : "turn";
+      const epTag = g.vision_endpoint_url ? ` @ ${g.vision_endpoint_url.includes("openrouter") ? "OpenRouter" : g.vision_endpoint_url}` : "";
       $("visConfigStatus").textContent = g.vision_enabled
-        ? `Enabled (${g.vision_model || "unset"} · ${g.vision_mode || "turn"})`
+        ? `Enabled (${g.vision_model || "unset"}${epTag} · ${g.vision_mode || "turn"})`
         : "Currently disabled";
     }
   }
@@ -178,6 +205,50 @@
     if (speakVoiceTestSample()) toast("Playing Zero-GPU browser voice sample…");
   });
 
+  $("openrouterTtsToggleBtn").addEventListener("click", async () => {
+    const next = $("openrouterTtsToggleBtn").dataset.enabled !== "1";
+    const model = ($("openrouterTtsModel") && $("openrouterTtsModel").value) || "fish-audio/s3-pro:free";
+    $("openrouterTtsToggleBtn").disabled = true;
+    try {
+      await postAction("/api/guide/save", "guide-save", { openrouter_tts: next, openrouter_tts_model: model });
+      toast(next ? `OpenRouter Cloud Voice enabled (${model})!` : "OpenRouter Cloud Voice disabled.");
+      await health();
+    } catch (error) {
+      toast(String(error.message || error), true);
+    } finally {
+      $("openrouterTtsToggleBtn").disabled = false;
+    }
+  });
+
+  $("openrouterTtsTestBtn").addEventListener("click", async () => {
+    const btn = $("openrouterTtsTestBtn");
+    const model = ($("openrouterTtsModel") && $("openrouterTtsModel").value) || "fish-audio/s3-pro:free";
+    btn.disabled = true;
+    $("openrouterTtsStatus").textContent = "Synthesizing sample…";
+    try {
+      await postAction("/api/guide/save", "guide-save", { openrouter_tts_model: model });
+      const res = await fetch("/api/tts_say", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Hi! Main Amika hoon, ready to talk with you.", emotion: "casual_happy", raw: true }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.audio) {
+        throw new Error(payload.detail || payload.error || ("HTTP " + res.status));
+      }
+      const fmt = payload.audio_format || "mp3";
+      const audio = new Audio(`data:audio/${fmt};base64,${payload.audio}`);
+      await audio.play();
+      toast(`Playing ${payload.provider === "openrouter" ? model : "MekaHime_Amika"} sample!`);
+      await health();
+    } catch (error) {
+      toast(String(error.message || error), true);
+      $("openrouterTtsStatus").textContent = String(error.message || error);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
   $("ttsUrlSaveBtn").addEventListener("click", async () => {
     const tts_url = $("ttsUrlInput").value.trim();
     $("ttsUrlSaveBtn").disabled = true;
@@ -188,10 +259,10 @@
       toast(
         !tts_url
           ? "Cleared GPU TTS URL."
-          : probe.ok
+          : probe.remote_ok
           ? `Voice connected ✓ (${probe.character || "MekaHime_Amika"})!`
           : "URL saved, but Kaggle/Colab server did not respond yet.",
-        Boolean(tts_url && !probe.ok)
+        Boolean(tts_url && !probe.remote_ok)
       );
       await health();
     } catch (error) {
@@ -201,8 +272,31 @@
     }
   });
 
+  $("visPresetOrNemotron").addEventListener("click", () => {
+    $("visEnabled").checked = true;
+    $("visEndpoint").value = "https://openrouter.ai/api/v1/chat/completions";
+    $("visModel").value = "nvidia/nemotron-3.5-super-vl:free";
+    $("visMode").value = "turn";
+    toast("OpenRouter Free Vision preset filled — click Save Vision Settings.");
+  });
+  $("visPresetOrGemma").addEventListener("click", () => {
+    $("visEnabled").checked = true;
+    $("visEndpoint").value = "https://openrouter.ai/api/v1/chat/completions";
+    $("visModel").value = "google/gemma-4-26b-a4b-it:free";
+    $("visMode").value = "turn";
+    toast("OpenRouter Gemma 4 Free Vision preset filled — click Save Vision Settings.");
+  });
+  $("visPresetGroq").addEventListener("click", () => {
+    $("visEnabled").checked = true;
+    $("visEndpoint").value = "";
+    $("visModel").value = "qwen/qwen3.8-27b";
+    $("visMode").value = "turn";
+    toast("Groq Vision preset filled — click Save Vision Settings.");
+  });
+
   $("visSaveBtn").addEventListener("click", async () => {
     const vision_enabled = $("visEnabled").checked;
+    const vision_endpoint_url = $("visEndpoint").value.trim();
     const vision_model = $("visModel").value.trim() || "qwen/qwen3.8-27b";
     const vision_mode = $("visMode").value;
     $("visSaveBtn").disabled = true;
@@ -210,12 +304,13 @@
       const res = await postAction("/api/guide/save", "guide-save", {
         vision_enabled,
         vision_backend: vision_enabled ? "openai" : "disabled",
+        vision_endpoint_url,
         vision_model,
         vision_mode,
       });
       toast(
         res.needs_restart
-          ? "Vision settings saved to settings.json — restart ./run.sh once to apply new model/mode."
+          ? "Vision settings saved to settings.json — restart ./run.sh once to apply new endpoint/model/mode."
           : "Vision settings saved."
       );
       await health();
@@ -412,6 +507,7 @@
     }
     loadOllama();
     loadCompat();
+    loadOpenRouterFree();
     const presets = $("presetSelect");
     presets.replaceChildren(...(Array.isArray(modelData.presets) ? modelData.presets : []).map((p) => {
       const name = (p && p.name) || String(p);
@@ -615,14 +711,66 @@
     });
   });
 
+  // ── OpenRouter Free Models (:free) ──
+  function renderOpenRouterFreeSelect(models) {
+    const sel = $("orFreeModel");
+    if (!sel) return;
+    const list = Array.isArray(models) ? models : [];
+    const cur = sel.value;
+    sel.replaceChildren(...(list.length
+      ? list.map((m) => el("option", { value: m.id, text: `${m.name || m.id}${m.vision ? " · Vision" : ""}` }))
+      : [el("option", { value: "google/gemma-4-31b-it:free", text: "Google Gemma 4 31B (free)" })]));
+    if (cur && list.some((m) => m.id === cur)) sel.value = cur;
+  }
+  async function loadOpenRouterFree() {
+    try {
+      const info = await getJSON("/api/build_f/openrouter/free");
+      renderOpenRouterFreeSelect(info.models);
+      const active = Object.entries(info.in_use || {}).map(([r, m]) => `${r}=${m}`);
+      if ($("orFreeStatus")) {
+        $("orFreeStatus").textContent = active.length
+          ? "Active :free -> " + active.join(" · ")
+          : `${(info.models || []).length} :free models ready`;
+      }
+    } catch (_) {}
+  }
+  $("orFreeDetect").addEventListener("click", async () => {
+    $("orFreeDetect").disabled = true;
+    $("orFreeStatus").textContent = "Fetching live OpenRouter :free list…";
+    try {
+      const r = await postAction("/api/build_f/openrouter/free/detect", "openrouter-free-detect", {});
+      renderOpenRouterFreeSelect(r.models);
+      $("orFreeStatus").textContent = `Loaded ${(r.models || []).length} live :free models ✓`;
+      toast(`Refreshed ${(r.models || []).length} live OpenRouter :free models!`);
+      loadModels();
+    } catch (error) {
+      $("orFreeStatus").textContent = String(error.message || error);
+      toast(String(error.message || error), true);
+    } finally {
+      $("orFreeDetect").disabled = false;
+    }
+  });
+  function applyOrFree(mode) {
+    const model = ($("orFreeModel") && $("orFreeModel").value) || "google/gemma-4-31b-it:free";
+    switchModels("/api/build_f/openrouter/free/use", "openrouter-free-use", { model, mode }, () => {
+      toast(mode === "split"
+        ? `Smart Split active: kept fast Surface + set Deep/Reflection/Memory to ${model}!`
+        : `All 4 roles switched to ${model} (OpenRouter :free)!`);
+      loadModels();
+      loadOpenRouterFree();
+    });
+  }
+  $("orFreeSplit").addEventListener("click", () => applyOrFree("split"));
+  $("orFreeAll").addEventListener("click", () => applyOrFree("all"));
+
   // ── OpenRouter API key ──
-  // the saved key with its balance: OpenRouter is prepaid, so a key on an account without credits is not enough
+  // Free :free models & Fish Audio S3 Pro Speech work at $0 balance (50 req/day).
   function showKey(k) {
     const line = $("orKeyStatus");
-    if (!k.present) { line.textContent = "No key saved yet — paste one to bring her online."; line.style.color = ""; return; }
-    const b = window.OA.keyBalance ? window.OA.keyBalance(k) : { level: "ok", text: "" };
-    line.textContent = (b.level === "ok" ? "Saved ✓ " : "Saved ✗ ") + (k.hint || "") + (b.text ? " · " + b.text : "");
-    line.style.color = b.level === "ok" ? "" : "var(--err)";
+    if (!k.present) { line.textContent = "No key saved yet — paste sk-or-v1-... to use OpenRouter :free or paid models."; line.style.color = ""; return; }
+    const b = window.OA.keyBalance ? window.OA.keyBalance(k, true) : { level: "ok", text: "" };
+    line.textContent = (b.level === "err" ? "Saved ✗ " : "Saved ✓ ") + (k.hint || "") + (b.text ? " · " + b.text : "");
+    line.style.color = b.level === "err" ? "var(--err)" : "";
   }
   async function loadKey() {
     try {
@@ -639,8 +787,9 @@
       const result = await postAction("/api/build_f/openrouter_key", "openrouter-key", { key });
       $("orKeyInput").value = "";
       showKey(result);
-      const b = window.OA.keyBalance ? window.OA.keyBalance(result) : { level: "ok" };
-      toast(result.note || "Key saved.", b.level !== "ok");
+      const b = window.OA.keyBalance ? window.OA.keyBalance(result, true) : { level: "ok" };
+      toast(result.note || "Key saved.", b.level === "err");
+      await health();
     } catch (error) { toast(String(error.message || error), true); loadKey(); }
     finally { $("orKeySave").disabled = false; }
   });

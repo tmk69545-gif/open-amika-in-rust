@@ -184,12 +184,16 @@
 
   // The OpenRouter key's balance as one short phrase and a light: OpenRouter is prepaid, so a key on an account
   // without credits makes every reply fail ({credits} from /api/build_f/openrouter_key?credits=1 or the key save).
-  function keyBalance(k) {
+  function keyBalance(k, freeOnly) {
     const c = (k && k.credits) || null;
     if (!c) return { level: "ok", text: "" };
     if (!c.ok) return c.refused ? { level: "err", text: "OpenRouter refused this key (wrong or deleted): paste a new one" }
                                 : { level: "ok", text: "balance not checked right now" };
-    if (c.empty) return { level: "err", text: "no credits: OpenRouter is prepaid — add a few dollars at openrouter.ai/settings/credits" };
+    if (c.empty) {
+      return freeOnly
+        ? { level: "ok", text: "$0 paid credit · OK for :free models & Fish Audio S3 Pro (50 req/day)" }
+        : { level: "warn", text: "$0 paid credit · works on :free models (paid models need credit)" };
+    }
     if (typeof c.left === "number") return { level: "ok", text: "$" + c.left.toFixed(2) + " of credit left" };
     return { level: "ok", text: "" };
   }
@@ -225,12 +229,14 @@
       else add("ok", "Memory", (memory.events != null ? memory.events + " conversations" : "ready"));
     } catch (error) { add("err", "Brain", "not answering — is OpenAmika running? (./run.sh)"); }
     // her brain's provider per role: a cloud role needs the OpenRouter key; a local role needs Ollama up
-    let usesCloud = true, usesOllama = false, usesCompat = false, localModels = [];
+    let usesCloud = true, usesOnlyFreeOr = false, usesOllama = false, usesCompat = false, localModels = [];
     try {
       const m = await getJSON("/api/build_f/models");
       const roles = ["surface", "deep", "reflection", "memory_write"];
       const kinds = roles.map((role) => { const item = ((m.options || {})[role] || []).find((o) => o.key === (m.selections || {})[role]); return item ? item.transport : "openrouter"; });
+      const orKeys = roles.filter((_, i) => kinds[i] === "openrouter").map((r) => String((m.selections || {})[r] || ""));
       usesCloud = kinds.includes("openrouter");
+      usesOnlyFreeOr = usesCloud && orKeys.every((k) => k.endsWith(":free") || k.endsWith("openrouter/free"));
       usesOllama = kinds.includes("ollama");
       usesCompat = kinds.includes("openai_compat");
       localModels = roles.filter((_, i) => kinds[i] === "ollama").map((role) => { const item = (m.options[role] || []).find((o) => o.key === m.selections[role]); return item ? item.model : ""; });
@@ -238,7 +244,7 @@
     if (usesCloud) {
       try {
         const k = await getJSON("/api/build_f/openrouter_key?credits=1");
-        const b = keyBalance(k);
+        const b = keyBalance(k, usesOnlyFreeOr);
         add(k.present ? b.level : "err", "OpenRouter key", k.present ? "saved " + (k.hint || "") + (b.text ? " · " + b.text : "")
                                                              : "no key saved — Setup → Brain (or switch to Ollama)");
       } catch (_) { /* the brain row already says it is down */ }
@@ -282,9 +288,11 @@
         getJSON("/api/guide/status").catch(() => ({ browser_tts: false })),
       ]);
       const browserOn = !!g.browser_tts;
-      add((p.ok || browserOn) ? "ok" : "err", "TTS (her voice)", p.ok ? p.url
+      const orSpeech = !!p.openrouter_tts_ready;
+      add((p.ok || browserOn) ? "ok" : "err", "TTS (her voice)", p.remote_ok ? p.url
+        : orSpeech ? ("OpenRouter Cloud (" + (p.openrouter_tts_model || "fish-audio/s3-pro:free") + ")")
         : browserOn ? "Zero-GPU Instant Voice (<0.2s · unlimited)"
-        : "unreachable" + (p.url ? " at " + p.url : "") + " — enable Zero-GPU Instant Voice or Kaggle/Colab GPU in Setup");
+        : "unreachable" + (p.url ? " at " + p.url : "") + " — configure Voice in Setup");
     } catch (_) { add("err", "TTS (her voice)", "probe failed"); }
     // her Live2D model: the Use page's stage needs one; scripts/setup_tts.py installs hers together with her voice
     try {

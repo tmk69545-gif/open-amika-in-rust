@@ -1530,6 +1530,76 @@ async fn post_compat_use(
     }
 }
 
+async fn get_openrouter_free_status(State(st): State<Arc<BrainState>>) -> Response {
+    let Some(ref roles) = st.roles else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ok": false, "error": "Tested model choices are not installed yet."})),
+        )
+            .into_response();
+    };
+    Json(roles.openrouter_free_status().await).into_response()
+}
+
+async fn post_openrouter_free_detect(
+    State(st): State<Arc<BrainState>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(e) = check_action_headers(&headers, "openrouter-free-detect") {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response();
+    }
+    let Some(ref roles) = st.roles else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ok": false, "error": "Tested model choices are not installed yet."})),
+        )
+            .into_response();
+    };
+    match roles.discover_openrouter_free(&st.http).await {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
+}
+
+async fn post_openrouter_free_use(
+    State(st): State<Arc<BrainState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if let Err(e) = check_action_headers(&headers, "openrouter-free-use") {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response();
+    }
+    let Some(ref roles) = st.roles else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ok": false, "error": "Tested model choices are not installed yet."})),
+        )
+            .into_response();
+    };
+    let model = body.get("model").and_then(Value::as_str).unwrap_or("");
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("all");
+    match roles.use_openrouter_free(model, mode) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
+}
+
 pub fn build_router(st: Arc<BrainState>) -> Router {
     let (sio_layer, io) = SocketIo::builder()
         .max_payload(8 * 1024 * 1024)
@@ -1787,6 +1857,18 @@ pub fn build_router(st: Arc<BrainState>) -> Router {
         .route(
             "/api/build_f/openrouter/catalog",
             get(get_openrouter_catalog),
+        )
+        .route(
+            "/api/build_f/openrouter/free",
+            get(get_openrouter_free_status),
+        )
+        .route(
+            "/api/build_f/openrouter/free/detect",
+            post(post_openrouter_free_detect),
+        )
+        .route(
+            "/api/build_f/openrouter/free/use",
+            post(post_openrouter_free_use),
         )
         .route("/api/build_f/wipe", post(post_wipe))
         .route("/api/build_f/forget", post(post_forget))

@@ -435,6 +435,116 @@ pub fn load_compat_config(root: &Path) -> CompatConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenRouterFreeModel {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub context_length: usize,
+    #[serde(default)]
+    pub vision: bool,
+    #[serde(default)]
+    pub reasoning: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenRouterFreeConfig {
+    pub models: Vec<OpenRouterFreeModel>,
+    pub detected_at: Option<String>,
+}
+
+pub fn default_openrouter_free_models() -> Vec<OpenRouterFreeModel> {
+    vec![
+        OpenRouterFreeModel {
+            id: "google/gemma-4-31b-it:free".into(),
+            name: "Google Gemma 4 31B (free · chat + vision)".into(),
+            description: "OpenRouter $0/M · 30.7B dense multimodal (262K ctx). Strong Deep / Reflection / Vision.".into(),
+            context_length: 262_144,
+            vision: true,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "google/gemma-4-26b-a4b-it:free".into(),
+            name: "Google Gemma 4 26B A4B MoE (free · fast)".into(),
+            description: "OpenRouter $0/M · 25.2B MoE (3.8B active, 262K ctx). Fast Surface / Deep / Vision.".into(),
+            context_length: 262_144,
+            vision: true,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "nvidia/nemotron-3.5-super-vl:free".into(),
+            name: "NVIDIA Nemotron 3.5 Super VL (free · vision)".into(),
+            description: "OpenRouter $0/M · 12B active / 120B MoE multimodal (1M ctx). Great for Vision + Deep.".into(),
+            context_length: 1_000_000,
+            vision: true,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "z-ai/glm-5.3:free".into(),
+            name: "Z.AI GLM 5.3 (free · 1M ctx)".into(),
+            description: "OpenRouter $0/M · Strong structured writer & dialogue model (1M ctx).".into(),
+            context_length: 1_048_576,
+            vision: false,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "nvidia/nemotron-3-ultra-550b-a55b:free".into(),
+            name: "NVIDIA Nemotron 3 Ultra 550B A55B (free · reasoning)".into(),
+            description: "OpenRouter $0/M · 55B active / 550B MoE (1M ctx). Best for deep reasoning / reflection.".into(),
+            context_length: 1_000_000,
+            vision: false,
+            reasoning: true,
+        },
+        OpenRouterFreeModel {
+            id: "nvidia/nemotron-3.5-lightning:free".into(),
+            name: "NVIDIA Nemotron 3.5 Lightning (free · 3B active)".into(),
+            description: "OpenRouter $0/M · High-throughput 3B active MoE (1M ctx). Fast Surface / Memory.".into(),
+            context_length: 1_000_000,
+            vision: false,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free".into(),
+            name: "NVIDIA Nemotron 3 Nano Omni 30B (free · multimodal)".into(),
+            description: "OpenRouter $0/M · 30B A3B multimodal omni model (256K ctx).".into(),
+            context_length: 256_000,
+            vision: true,
+            reasoning: true,
+        },
+        OpenRouterFreeModel {
+            id: "recursive/flint-v1.1:free".into(),
+            name: "Recursive Flint 1.1 (free · coding)".into(),
+            description: "OpenRouter $0/M · 39.8B MoE tuned for coding & agent tasks (262K ctx).".into(),
+            context_length: 262_144,
+            vision: false,
+            reasoning: false,
+        },
+        OpenRouterFreeModel {
+            id: "openrouter/free".into(),
+            name: "OpenRouter Free Auto-Router".into(),
+            description: "OpenRouter $0/M · Automatically routes to any currently available :free model.".into(),
+            context_length: 200_000,
+            vision: true,
+            reasoning: false,
+        },
+    ]
+}
+
+pub fn load_openrouter_free_config(root: &Path) -> OpenRouterFreeConfig {
+    let p = root.join("config").join("openrouter_free.json");
+    if let Ok(cfg) = read_json::<OpenRouterFreeConfig>(&p)
+        && !cfg.models.is_empty()
+    {
+        return cfg;
+    }
+    OpenRouterFreeConfig {
+        models: default_openrouter_free_models(),
+        detected_at: None,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RoleOption {
     pub key: String,
     pub name: String,
@@ -507,6 +617,7 @@ pub struct RoleManager {
     pub disabled_providers: RwLock<BTreeMap<String, String>>,
     pub ollama: RwLock<OllamaConfig>,
     pub compat: RwLock<CompatConfig>,
+    pub openrouter_free: RwLock<OpenRouterFreeConfig>,
     pub catalog: BTreeMap<String, Value>,
     pub alibaba_catalog: Option<Value>,
     pub switch_lock: Mutex<()>,
@@ -550,6 +661,7 @@ impl RoleManager {
         }
         let ollama = load_ollama_config(root);
         let compat = load_compat_config(root);
+        let openrouter_free = load_openrouter_free_config(root);
         let mgr = Arc::new(Self {
             root: root.to_path_buf(),
             path,
@@ -559,6 +671,7 @@ impl RoleManager {
             disabled_providers: RwLock::new(disabled_map),
             ollama: RwLock::new(ollama),
             compat: RwLock::new(compat),
+            openrouter_free: RwLock::new(openrouter_free),
             catalog,
             alibaba_catalog,
             switch_lock: Mutex::new(()),
@@ -598,6 +711,11 @@ impl RoleManager {
             .compat
             .read()
             .map_err(|_| "compat lock".to_string())?
+            .clone();
+        let or_free = self
+            .openrouter_free
+            .read()
+            .map_err(|_| "openrouter_free lock".to_string())?
             .clone();
 
         let mut opts_map: BTreeMap<String, BTreeMap<String, RoleOption>> = BTreeMap::new();
@@ -693,6 +811,57 @@ impl RoleManager {
                     disabled: false,
                     disabled_reason: None,
                     canonical_slug: Some(name.to_string()),
+                    max_price: json!({"prompt": 0.0, "completion": 0.0, "request": 0.0}),
+                    reservation_input_rate: 0.0,
+                    role: role.into(),
+                };
+                self.register_price(&opt);
+                role_opts.insert(key, opt);
+            }
+            for fm in &or_free.models {
+                let key = format!("{role}:openrouter:{}", fm.id);
+                if role_opts.contains_key(&key) {
+                    continue;
+                }
+                let reasoning = fm.reasoning && matches!(role, "deep" | "reflection");
+                let opt = RoleOption {
+                    key: key.clone(),
+                    name: if fm.name.contains("(free") {
+                        fm.name.clone()
+                    } else {
+                        format!("{} (OpenRouter :free)", fm.name)
+                    },
+                    description: if fm.description.is_empty() {
+                        format!("OpenRouter $0/M free tier ({}).", fm.id)
+                    } else {
+                        fm.description.clone()
+                    },
+                    transport: "openrouter".into(),
+                    model_id: fm.id.clone(),
+                    api_model: fm.id.clone(),
+                    provider_tag: "openrouter".into(),
+                    base_url: OPENROUTER_CHAT_URL.into(),
+                    max_tokens: answer_tokens_for_role(role),
+                    num_ctx: fm.context_length.clamp(MIN_NUM_CTX, DEFAULT_NUM_CTX),
+                    keep_alive: KEEP_ALIVE.into(),
+                    reasoning_enabled: reasoning,
+                    mandatory_reasoning: false,
+                    think_supported: fm.reasoning,
+                    reasoning: if !reasoning {
+                        Some(json!({"enabled": false, "exclude": true}))
+                    } else {
+                        Some(json!({"effort": "low", "exclude": true}))
+                    },
+                    routing: None,
+                    structured_outputs_advertised: false,
+                    json_mode: if role == "memory_write" {
+                        Some("json_object".into())
+                    } else {
+                        None
+                    },
+                    disabled: false,
+                    disabled_reason: None,
+                    canonical_slug: Some(fm.id.clone()),
                     max_price: json!({"prompt": 0.0, "completion": 0.0, "request": 0.0}),
                     reservation_input_rate: 0.0,
                     role: role.into(),
@@ -1082,6 +1251,15 @@ impl RoleManager {
             .ok()
             .map(|g| g.clone())
             .unwrap_or_default();
+        let or_free = self
+            .openrouter_free
+            .read()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_else(|| OpenRouterFreeConfig {
+                models: default_openrouter_free_models(),
+                detected_at: None,
+            });
         let disabled = self
             .disabled_providers
             .read()
@@ -1132,6 +1310,7 @@ impl RoleManager {
                 "version": ollama.version,
                 "models": ollama.models.iter().map(|m| &m.name).collect::<Vec<_>>(),
             },
+            "openrouter_free": or_free.models,
             "embedding": "local bge-m3-d768",
         })
     }
@@ -1486,8 +1665,9 @@ impl RoleManager {
         } else {
             let mut byte_stream = std::pin::pin!(resp.bytes_stream());
             let mut buf = Vec::<u8>::new();
-            let mut think_filter =
-                (opt.transport == "openai_compat").then(|| ThinkFilter::new(phase));
+            let mut think_filter = (opt.transport == "openai_compat"
+                || is_free_openrouter_model(&opt.model_id))
+            .then(|| ThinkFilter::new(phase));
             let mut done = false;
             loop {
                 let bytes =
@@ -1893,6 +2073,161 @@ impl RoleManager {
         self.rebuild_options()?;
         Ok(self.compat_status().await)
     }
+
+    pub async fn openrouter_free_status(&self) -> Value {
+        let cfg = self
+            .openrouter_free
+            .read()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| OpenRouterFreeConfig {
+                models: default_openrouter_free_models(),
+                detected_at: None,
+            });
+        let mut in_use = BTreeMap::new();
+        for &r in ROLES {
+            if let Ok(opt) = self.selected(r)
+                && opt.transport == "openrouter"
+                && is_free_openrouter_model(&opt.model_id)
+            {
+                in_use.insert(r, opt.model_id);
+            }
+        }
+        json!({
+            "ok": true,
+            "models": cfg.models,
+            "detected_at": cfg.detected_at,
+            "in_use": in_use,
+        })
+    }
+
+    pub async fn discover_openrouter_free(&self, http: &Client) -> Result<Value, String> {
+        let resp = http
+            .get("https://openrouter.ai/api/v1/models")
+            .timeout(Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|e| format!("OpenRouter models API unreachable: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "HTTP {} from OpenRouter /models",
+                resp.status().as_u16()
+            ));
+        }
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid OpenRouter /models JSON: {e}"))?;
+        let mut models = Vec::new();
+        for row in body
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(id) = row.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            let price_prompt = row.pointer("/pricing/prompt").and_then(Value::as_str) == Some("0");
+            let price_comp =
+                row.pointer("/pricing/completion").and_then(Value::as_str) == Some("0");
+            if !(id.ends_with(":free") || id == "openrouter/free" || (price_prompt && price_comp)) {
+                continue;
+            }
+            let lower = id.to_ascii_lowercase();
+            // Skip non-dialogue music, constrained toolcall-only, classifier/decider, and tiny <3B models.
+            if lower.starts_with('~')
+                || lower.contains("lyria")
+                || lower.contains("decider")
+                || lower.contains("span-")
+                || lower.contains("toolcall")
+                || lower.contains("lfm-3-1.7b")
+            {
+                continue;
+            }
+            let name = row
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(id)
+                .to_string();
+            let desc = row
+                .get("description")
+                .and_then(Value::as_str)
+                .map(|s| first_line(s, 140))
+                .unwrap_or_default();
+            let ctx = row
+                .get("context_length")
+                .and_then(Value::as_u64)
+                .unwrap_or(131_072) as usize;
+            let in_mods: Vec<&str> = row
+                .pointer("/architecture/input_modalities")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let vision = in_mods.iter().any(|m| *m == "image" || *m == "video");
+            let supported_params: Vec<&str> = row
+                .get("supported_parameters")
+                .and_then(Value::as_array)
+                .map(|arr| arr.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let reasoning = lower.contains("reasoning")
+                || lower.contains("ultra")
+                || supported_params.contains(&"reasoning");
+            models.push(OpenRouterFreeModel {
+                id: id.to_string(),
+                name,
+                description: desc,
+                context_length: ctx,
+                vision,
+                reasoning,
+            });
+        }
+        if models.is_empty() {
+            models = default_openrouter_free_models();
+        } else {
+            models.sort_by(|a, b| a.id.cmp(&b.id));
+        }
+        let next = OpenRouterFreeConfig {
+            models,
+            detected_at: Some(now_iso_utc()),
+        };
+        atomic_write_json(
+            &self.root.join("config").join("openrouter_free.json"),
+            &next,
+        )?;
+        if let Ok(mut g) = self.openrouter_free.write() {
+            *g = next;
+        }
+        self.rebuild_options()?;
+        Ok(self.openrouter_free_status().await)
+    }
+
+    pub fn use_openrouter_free(&self, model: &str, mode: &str) -> Result<Value, String> {
+        let model = model.trim();
+        if model.is_empty() {
+            return Err("Specify an OpenRouter :free model id.".into());
+        }
+        let mut sel = BTreeMap::new();
+        let current_surface = self.selected("surface").ok();
+        let keep_fast_surface = mode == "split"
+            && current_surface
+                .as_ref()
+                .is_some_and(|o| !o.disabled && o.transport == "openai_compat");
+        for &r in ROLES {
+            if r == "surface"
+                && keep_fast_surface
+                && let Some(ref surf) = current_surface
+            {
+                sel.insert(r.to_string(), surf.key.clone());
+            } else {
+                sel.insert(r.to_string(), format!("{r}:openrouter:{model}"));
+            }
+        }
+        self.set_selections(sel)
+    }
+}
+
+fn is_free_openrouter_model(id: &str) -> bool {
+    id.ends_with(":free") || id == "openrouter/free"
 }
 
 fn is_groq_compat(opt: &RoleOption) -> bool {
@@ -2040,5 +2375,47 @@ mod tests {
         )
         .await;
         assert!(matches!(outcome, PollRace::Cancelled));
+    }
+
+    #[test]
+    fn openrouter_free_models_register_zero_price_and_support_hybrid_split() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config")).unwrap();
+        fs::write(
+            tmp.path().join("config").join("openai_compat.json"),
+            r#"{"base_url":"https://api.groq.com/openai/v1","models":[{"name":"llama-3.1-8b-instant"}]}"#,
+        )
+        .unwrap();
+        fs::write(
+            tmp.path().join("config").join("llm_roles.json"),
+            r#"{"options":{"surface":[],"deep":[],"reflection":[],"memory_write":[]},"presets":[],"selections":{"surface":"surface:compat:llama-3.1-8b-instant","deep":"deep:compat:llama-3.1-8b-instant","reflection":"reflection:compat:llama-3.1-8b-instant","memory_write":"memory_write:compat:llama-3.1-8b-instant"}}"#,
+        )
+        .unwrap();
+        let meter = UsageMeter::open(tmp.path().join("usage.db"), json!({}), None, None).unwrap();
+        let rm = RoleManager::load(tmp.path(), meter).unwrap();
+        let deep_free = rm
+            .option_by_key("deep", "deep:openrouter:google/gemma-4-31b-it:free")
+            .expect("seeded :free option present");
+        assert_eq!(deep_free.reservation_input_rate, 0.0);
+        assert!(deep_free.routing.is_none());
+
+        rm.use_openrouter_free("google/gemma-4-31b-it:free", "split")
+            .unwrap();
+        assert_eq!(
+            rm.selected("surface").unwrap().key,
+            "surface:compat:llama-3.1-8b-instant"
+        );
+        assert_eq!(
+            rm.selected("deep").unwrap().key,
+            "deep:openrouter:google/gemma-4-31b-it:free"
+        );
+        assert_eq!(
+            rm.selected("reflection").unwrap().key,
+            "reflection:openrouter:google/gemma-4-31b-it:free"
+        );
+        assert_eq!(
+            rm.selected("memory_write").unwrap().key,
+            "memory_write:openrouter:google/gemma-4-31b-it:free"
+        );
     }
 }

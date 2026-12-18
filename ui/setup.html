@@ -48,8 +48,24 @@
         <span class="card-hint" id="orKeyStatus">checking…</span>
       </div>
       <p class="card-hint" data-simple>
-        Get a free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — supports <code>:free</code> models at <a href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noopener">openrouter.ai/models?max_price=0</a> with $0 credit, or prepaid paid models (~$0.002/chat via <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener">credits</a>).
+        Get a free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — works at <b>$0 credit</b> on <code>:free</code> models (20 RPM · 50 req/day on $0 accounts, or 1,000 req/day with $10+ lifetime credit).
       </p>
+      <div style="margin:10px 0; padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025);">
+        <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
+          <b>Use OpenRouter Free Models (<code>:free</code> · $0/M tokens):</b>
+          Run Gemma 4 31B / 26B A4B, GLM 5.3, or NVIDIA Nemotron directly without credits — or split roles so <b>Groq keeps fast ~0.3s replies</b> while OpenRouter handles Deep / Reflection / Memory!
+        </p>
+        <div class="form-row" style="margin-bottom:8px;">
+          <div class="field" style="flex:2"><label>Free OpenRouter Model (<code>:free</code>)</label>
+            <select id="orFreeModel"></select></div>
+          <button type="button" class="btn small" id="orFreeDetect">Refresh Live List</button>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button type="button" class="btn small primary" id="orFreeSplit">Smart Split: Keep Groq Fast Surface + OpenRouter :free</button>
+          <button type="button" class="btn small" id="orFreeAll">Use on All 4 Roles</button>
+          <span class="card-hint" id="orFreeStatus">ready</span>
+        </div>
+      </div>
       <p class="card-hint" id="orBackNote" hidden>She is on Ollama right now. <button class="editorial-link" id="orBack">Switch back to the OpenRouter preset →</button></p>
       <p class="card-hint" id="orGoneNote" hidden style="color:var(--err)"><span id="orGoneText"></span> <button class="editorial-link" id="orGoneBack">Switch back to the OpenRouter preset →</button></p>
     </div>
@@ -113,31 +129,48 @@
   </section>
 
   <!-- voice -->
-  <div class="oa-eyebrow rv" style="--d:5"><span>Voice · Zero-GPU Instant, Cloud GPU &amp; adapter</span><i>声</i></div>
+  <div class="oa-eyebrow rv" style="--d:5"><span>Voice · Authentic Amika, OpenRouter Cloud &amp; Zero-GPU</span><i>声</i></div>
   <section class="tech-card rv" style="--d:6">
     <div style="padding:12px 14px; border:1px solid rgba(255,150,185,.28); border-radius:10px; background:rgba(255,150,185,.05); margin-bottom:14px;">
       <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
-        <b>Option A · 1-Click Instant Zero-GPU Voice (&lt;0.2s · Phone &amp; PC · Unlimited):</b>
-        Works natively in Chrome Android &amp; Desktop using built-in neural voices (Hindi, English, Japanese) with zero Colab/GPU cooldowns (also auto-fallback when GPU server is off).
+        <b>Priority 1 · Authentic <code>MekaHime_Amika</code> Anime Voice (Kaggle 30h/wk Free T4 x2 or Colab):</b>
+        Upload <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (turn on <i>Accelerator → GPU T4 x2</i> + <i>Internet → On</i> for 30 hrs/week free) or Colab, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below. Whenever reachable, she speaks in her real voice!
       </p>
       <div class="form-row">
-        <button type="button" class="btn small primary" id="browserTtsToggleBtn">1-Click Enable Instant Voice</button>
-        <button type="button" class="btn small" id="browserTtsTestBtn">Test Instant Voice</button>
-        <span class="card-hint" id="browserTtsStatus">checking…</span>
+        <div class="field" style="flex:3"><label>Kaggle / Colab Authentic Amika TTS URL</label>
+          <input type="text" id="ttsUrlInput" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
+        <button type="button" class="btn small primary" id="ttsUrlSaveBtn">Save &amp; Test Amika GPU</button>
+        <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
+        <span class="card-hint" id="ttsUrlSaveStatus">checking…</span>
+      </div>
+    </div>
+
+    <div style="padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025); margin-bottom:14px;">
+      <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
+        <b>Priority 2 · OpenRouter Cloud Natural Voice (<code>fish-audio/s3-pro:free</code> · $0 credit, 50 req/day):</b>
+        Speaks naturally through Live2D lip-sync whenever your Kaggle/Colab GPU notebook is offline (uses your saved OpenRouter key with sweet anime-style delivery).
+      </p>
+      <div class="form-row">
+        <div class="field" style="flex:2"><label>OpenRouter Speech Model</label>
+          <select id="openrouterTtsModel">
+            <option value="fish-audio/s3-pro:free">Fish Audio S3 Pro (free · warm anime-style)</option>
+            <option value="fish-audio/s2.1-pro-free:free">Fish Audio S2.1 Pro Free (free)</option>
+          </select></div>
+        <button type="button" class="btn small" id="openrouterTtsToggleBtn">Enable OpenRouter Cloud Voice</button>
+        <button type="button" class="btn small" id="openrouterTtsTestBtn">Test Cloud Voice</button>
+        <span class="card-hint" id="openrouterTtsStatus">checking…</span>
       </div>
     </div>
 
     <div style="padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid rgba(255,255,255,.08);">
       <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
-        <b>Option B · Optional Authentic <code>MekaHime_Amika</code> Anime Voice (Kaggle 30h/wk Free T4 x2 or Colab):</b>
-        Upload <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (T4 x2 + Internet On) or <a href="https://colab.research.google.com" target="_blank" rel="noopener">colab.research.google.com</a>, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below:
+        <b>Priority 3 · 1-Click Instant Zero-GPU Voice (&lt;0.2s · Phone &amp; PC · Unlimited):</b>
+        Works offline inside Chrome Android &amp; Desktop (Hindi, English, Japanese) with zero rate limits — great fast auto-fallback alongside Amika GPU or OpenRouter!
       </p>
-      <div class="form-row" style="margin-bottom:12px;">
-        <div class="field" style="flex:3"><label>Kaggle / Colab TTS URL</label>
-          <input type="text" id="ttsUrlInput" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
-        <button type="button" class="btn small" id="ttsUrlSaveBtn">Save &amp; Test GPU URL</button>
-        <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
-        <span class="card-hint" id="ttsUrlSaveStatus">checking…</span>
+      <div class="form-row">
+        <button type="button" class="btn small" id="browserTtsToggleBtn">1-Click Enable Instant Voice</button>
+        <button type="button" class="btn small" id="browserTtsTestBtn">Test Instant Voice</button>
+        <span class="card-hint" id="browserTtsStatus">checking…</span>
       </div>
     </div>
 
@@ -186,9 +219,17 @@
           Enable Webcam Vision
         </label>
       </div>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px;">
+        <span class="card-hint" style="margin:0;"><b>Vision Presets:</b></span>
+        <button type="button" class="btn small" id="visPresetOrNemotron">Use OpenRouter :free (Nemotron 3.5 VL)</button>
+        <button type="button" class="btn small" id="visPresetOrGemma">Use OpenRouter :free (Gemma 4 26B)</button>
+        <button type="button" class="btn small" id="visPresetGroq">Use Groq Vision (qwen/qwen3.8-27b)</button>
+      </div>
       <div class="form-row" style="margin-bottom:6px;">
+        <div class="field" style="flex:2"><label>Vision Endpoint URL (blank = reuse Brain OpenAI-compat URL)</label>
+          <input type="text" id="visEndpoint" placeholder="https://openrouter.ai/api/v1/chat/completions (or blank for Groq)" autocomplete="off"></div>
         <div class="field" style="flex:2"><label>Vision Model</label>
-          <input type="text" id="visModel" placeholder="qwen/qwen3.8-27b (Groq) or gemini-2.5-flash-lite" autocomplete="off"></div>
+          <input type="text" id="visModel" placeholder="nvidia/nemotron-3.5-super-vl:free or qwen/qwen3.8-27b" autocomplete="off"></div>
         <div class="field" style="flex:1"><label>Capture Mode</label>
           <select id="visMode">
             <option value="turn">turn (on-demand · saves quota)</option>

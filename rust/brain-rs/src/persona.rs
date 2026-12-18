@@ -775,7 +775,7 @@ pub async fn post_openrouter_key(
     let note = if credits.get("refused").and_then(Value::as_bool) == Some(true) {
         "Saved, but OpenRouter refused this key: check your key on openrouter.ai.".to_string()
     } else if credits.get("empty").and_then(Value::as_bool) == Some(true) {
-        "Saved, but this OpenRouter account has no credits.".to_string()
+        "Key saved ($0 paid balance — works on OpenRouter :free models & Fish Audio S3 Pro Speech, up to 50 req/day!).".to_string()
     } else {
         "Saved and working — she uses it from her next reply.".to_string()
     };

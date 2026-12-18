@@ -739,6 +739,93 @@ impl SioBridgeClient {
     }
 }
 
+/// Synthesize a line through OpenRouter Speech API (`POST /api/v1/audio/speech`),
+/// e.g. `fish-audio/s3-pro:free`, using style instructions only (no third-party voice cloning).
+pub async fn openrouter_tts_say(
+    http: &reqwest::Client,
+    api_key: &str,
+    model: &str,
+    spoken_text: &str,
+    emotion: Option<&str>,
+) -> Result<Value, String> {
+    let clean = strip_bracket_tags(spoken_text);
+    if clean.is_empty() {
+        return Err("Empty TTS line".into());
+    }
+    let emo = emotion.unwrap_or("casual_neutral").to_ascii_lowercase();
+    let mood_hint = if emo.contains("happy") || emo.contains("playful") || emo.contains("excited") {
+        "bright, cheerful, warm playful anime companion girl voice"
+    } else if emo.contains("shy") || emo.contains("embarrassed") || emo.contains("blush") {
+        "soft, gentle, slightly shy anime companion girl voice"
+    } else if emo.contains("sad") || emo.contains("worried") || emo.contains("hurt") {
+        "soft, caring, empathetic anime companion girl voice"
+    } else {
+        "sweet, warm, lively expressive anime companion girl voice, natural conversational pacing"
+    };
+    let mut body = json!({
+        "model": model,
+        "input": clean,
+        "instructions": format!("Speak naturally as Amika with a {mood_hint}."),
+        "response_format": "mp3",
+    });
+    if model.starts_with("fish-audio/")
+        && let Some(obj) = body.as_object_mut()
+    {
+        obj.insert("provider".into(), json!({"only": ["fish-audio"]}));
+    }
+    let resp = http
+        .post("https://openrouter.ai/api/v1/audio/speech")
+        .bearer_auth(api_key)
+        .json(&body)
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .map_err(|e| format!("OpenRouter Speech request failed: {e}"))?;
+    let status = resp.status();
+    if !status.is_success() {
+        let snippet: String = resp
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(180)
+            .collect();
+        return Err(format!(
+            "OpenRouter Speech HTTP {}: {}",
+            status.as_u16(),
+            snippet
+        ));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("OpenRouter Speech audio read error: {e}"))?;
+    if bytes.is_empty() {
+        return Err("OpenRouter Speech returned empty audio".into());
+    }
+    let audio_b64 = STANDARD.encode(&bytes);
+    let est_dur = ((clean.chars().count().max(4) as f64) / 13.5).clamp(0.7, 20.0);
+    Ok(json!({
+        "audio": audio_b64,
+        "audio_format": "mp3",
+        "audio_duration": est_dur,
+    }))
+}
+
+fn strip_bracket_tags(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_bracket = false;
+    for ch in raw.chars() {
+        match ch {
+            '[' => in_bracket = true,
+            ']' => in_bracket = false,
+            _ if !in_bracket => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// One-shot TTS synthesis for `/api/tts_say`.
 pub async fn tts_say_once(
     tts_url: &str,
@@ -2058,7 +2145,13 @@ impl DialogMachine {
                 self.tts_queue.clear();
                 return;
             };
-            if !self.voice_output || !self.tts.is_connected() {
+            let use_native_sio = self.tts.is_connected();
+            let (or_on, or_model, _) = self.st.openrouter_tts_config();
+            let or_key = (!use_native_sio && or_on)
+                .then(|| self.st.openrouter_api_key())
+                .flatten();
+            let use_openrouter = !use_native_sio && or_key.is_some();
+            if !self.voice_output || (!use_native_sio && !use_openrouter) {
                 self.tts_queue.clear();
                 return;
             }
@@ -2075,34 +2168,17 @@ impl DialogMachine {
             }
             let spoken_mapped = self.st.wordmap.apply(&sentence, "tts");
             let detected_chunk_lang = detect_lang(&spoken_mapped);
-            let spoken = if contains_devanagari(&spoken_mapped) {
+            let spoken = if use_native_sio && contains_devanagari(&spoken_mapped) {
                 transliterate_devanagari_to_roman(&spoken_mapped)
             } else {
                 spoken_mapped
-            };
-            let raw_tts_text = prefix_emotion(Some(&item.emotion), &format!(".{spoken}"));
-            let va = self.st.voice_adapter.live_state();
-            let (tts_text, char_id) = if va.enabled {
-                (remap_leading_tag(&raw_tts_text, &va.map), va.voice)
-            } else {
-                (raw_tts_text, self.st.tts_character_id.clone())
             };
             let idx = self.tts_next_idx;
             self.tts_next_idx += 1;
             let tts_turn_id = format!("{tid}-{idx}");
             let task_id = Uuid::new_v4().to_string();
-            let lang_opt = match detected_chunk_lang {
-                "ENGLISH" | "HINDI" => Some("English"),
-                "JAPANESE" => Some("Japanese"),
-                "CHINESE" => Some("Chinese"),
-                _ => match self.turn_reply_lang.as_deref() {
-                    Some("zh") => Some("Chinese"),
-                    Some("en") | Some("hi") => Some("English"),
-                    Some("ja") => Some("Japanese"),
-                    _ => None,
-                },
-            };
             let sent_ms = now_ms();
+            let emo_for_req = item.emotion.clone();
             let inflight = InflightTts {
                 task_id: task_id.clone(),
                 tts_turn_id: tts_turn_id.clone(),
@@ -2116,19 +2192,71 @@ impl DialogMachine {
                 tl.note_tts_request(&tid, idx, Some(&item.kind), sent_ms);
             }
             self.arm_timeline_tick();
-            let mut payload = json!({
-                "task_id": task_id,
-                "turn_id": tts_turn_id,
-                "text": tts_text,
-                "character_id": char_id,
-                "audio_format": self.st.tts_audio_format,
-            });
-            if let Some(l) = lang_opt
-                && let Some(obj) = payload.as_object_mut()
-            {
-                obj.insert("language".into(), json!(l));
+            if use_native_sio {
+                let raw_tts_text = prefix_emotion(Some(&emo_for_req), &format!(".{spoken}"));
+                let va = self.st.voice_adapter.live_state();
+                let (tts_text, char_id) = if va.enabled {
+                    (remap_leading_tag(&raw_tts_text, &va.map), va.voice)
+                } else {
+                    (raw_tts_text, self.st.tts_character_id.clone())
+                };
+                let lang_opt = match detected_chunk_lang {
+                    "ENGLISH" | "HINDI" => Some("English"),
+                    "JAPANESE" => Some("Japanese"),
+                    "CHINESE" => Some("Chinese"),
+                    _ => match self.turn_reply_lang.as_deref() {
+                        Some("zh") => Some("Chinese"),
+                        Some("en") | Some("hi") => Some("English"),
+                        Some("ja") => Some("Japanese"),
+                        _ => None,
+                    },
+                };
+                let mut payload = json!({
+                    "task_id": task_id,
+                    "turn_id": tts_turn_id,
+                    "text": tts_text,
+                    "character_id": char_id,
+                    "audio_format": self.st.tts_audio_format,
+                });
+                if let Some(l) = lang_opt
+                    && let Some(obj) = payload.as_object_mut()
+                {
+                    obj.insert("language".into(), json!(l));
+                }
+                self.tts.emit("tts_request_gateway", &payload);
+            } else if let Some(api_key) = or_key {
+                let http = self.st.http.clone();
+                let tx_or = self.internal_tx.clone();
+                let tid_task = task_id.clone();
+                let model = or_model;
+                let spoken_clean = spoken;
+                tokio::spawn(async move {
+                    let ev = match openrouter_tts_say(
+                        &http,
+                        &api_key,
+                        &model,
+                        &spoken_clean,
+                        Some(&emo_for_req),
+                    )
+                    .await
+                    {
+                        Ok(mut data) => {
+                            if let Some(obj) = data.as_object_mut() {
+                                obj.insert("task_id".into(), json!(tid_task));
+                            }
+                            DialogInternalMsg::TtsEvent {
+                                event: "audio_ready".into(),
+                                data,
+                            }
+                        }
+                        Err(err) => DialogInternalMsg::TtsEvent {
+                            event: "error".into(),
+                            data: json!({"task_id": tid_task, "error": err}),
+                        },
+                    };
+                    let _ = tx_or.send(ev);
+                });
             }
-            self.tts.emit("tts_request_gateway", &payload);
 
             let (first_audio_ms, sentence_ms) = read_tts_timeouts_ms(&self.st.paths.root);
             let tx = self.internal_tx.clone();
