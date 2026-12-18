@@ -10,7 +10,7 @@
 
 [![Made with Love](https://img.shields.io/badge/Made%20with-Love-ff69b4)](https://www.mekahime.com/openamika)
 [![Rust](https://img.shields.io/badge/Rust-Pure%20Rust%20Port-orange?logo=rust)](https://www.rust-lang.org/)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0078D6)](#cross-platform-setup--run)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS%20%7C%20Android-0078D6)](#install--setup-commands-all-devices)
 [![License: MIT](https://img.shields.io/badge/license-MIT-43b581)](LICENSE)
 [![Hugging Face](https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-MekaHime%2FMekaHime__Amika-ffcc4d)](https://huggingface.co/MekaHime/MekaHime_Amika)
 [![Discord](https://img.shields.io/badge/Discord-MekaHime-5865F2?logo=discord&logoColor=white)](https://discord.gg/mekahime)
@@ -44,7 +44,7 @@
 - [Rust Toolchain (`rustup`)](https://rustup.rs) + `git` (for compiling from source)
 - A modern browser (`Chromium` / `Chrome` / `Edge` / `Firefox` / `Safari`) for `/use` & `/guide`
 - `ffmpeg` *(optional — recommended on Linux/macOS/Windows/Android for native webcam capture fallback)*
-- **At least 1 Free Brain Provider Key** *(see [100% Free API & Voice Links](#-100-free-api--voice-links) below — \$0 required)*
+- **At least 1 Free Brain Provider Key** *(see [100% Free API & Voice Links](#-100-free-api--voice-links) below — $0 required)*
 
 ### Platform-Specific Prerequisites
 - **Linux (`Ubuntu 22.04–26.04`, `Debian`, `Arch`):**
@@ -66,38 +66,64 @@
 
 ---
 
-## One-File All-in-One Setup (Linux, macOS, Windows & Android)
+## Install & Setup Commands (All Devices)
 
-Every OS uses the same unified pure-Rust wizard (`openamika setup --wizard`), which **step by step**:
-1. Checks & installs required OS dependencies (`Rust`, `ffmpeg`, `WebKitGTK` / `WebView2` / `Xcode CLT` / `Termux` pkgs)
+One unified pure-Rust wizard (`openamika setup --wizard`) runs on every platform and **step by step**:
+1. Checks & installs OS build dependencies (`Rust`, `ffmpeg`, `WebKitGTK` / `WebView2` / `Xcode CLT` / `Termux` pkgs)
 2. Compiles low-RAM pure-Rust binaries (`~31 MiB RSS`)
 3. Downloads **Amika's Live2D model (~90 MB)** (with personal 18+ license confirmation)
 4. Installs **Ollama** (optional) and lets you pick & download a **Qwen model** (`qwen2.5:3b`, `qwen2.5:7b`, `qwen2.5:1.5b`, or `gemma3:27b`)
 5. Guides you step by step through **Free Cloud API keys** (`Groq`, `Gemini`, `OpenRouter`) & **Colab GPU Voice URL**, then runs pre-flight checks!
 
-### Linux, macOS & Android (Termux) — 1 Script (`./setup.sh`)
+### Linux (Ubuntu / Debian / Mint / Pop!_OS)
 ```bash
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git
-cd open-amika-in-rust
-chmod +x setup.sh run.sh
-./setup.sh
+sudo apt update && sudo apt install -y git curl build-essential pkg-config libssl-dev ffmpeg libwebkit2gtk-4.1-dev libgtk-3-dev
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
 ```
-**Easy Run Commands:**
-- **Linux / macOS:** `./run.sh` (`/guide` on first launch) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop`
-- **Desktop / Finder Click:** `OpenAmika.desktop` (Linux) or `OpenAmika.command` (macOS)
-- **Android (Termux):** `./run_android.sh`, then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access!)
+- **Run anytime:** `./run.sh` (`/guide` on first launch, `/use` afterwards) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop` · desktop shortcut `OpenAmika.desktop`
 
-### Windows (`10 / 11`) — Double-Click `Setup_OpenAmika.bat`
-```powershell
-git clone https://github.com/tmk69545-gif/open-amika-in-rust.git
-cd open-amika-in-rust
-.\Setup_OpenAmika.bat
+### Linux (Arch / Manjaro / EndeavourOS)
+```bash
+sudo pacman -S --needed git base-devel openssl pkgconf curl ffmpeg webkit2gtk-4.1 gtk3
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
 ```
-*(Or in Git Bash you can run `./setup.sh` directly.)*
-**Easy Run:**
-- **`Start_OpenAmika.bat`** (opens `/guide` on first launch, `/use` afterwards)
-- **`Start_OpenAmika_Pet.bat`** (transparent frameless WebView2 Desktop Pet)
-- **`Stop_OpenAmika.bat`** (stops all services cleanly)
+
+### Linux (Fedora / RHEL)
+```bash
+sudo dnf install -y git gcc gcc-c++ make pkg-config openssl-devel curl ffmpeg webkit2gtk4.1-devel gtk3-devel
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+```
+
+### macOS (Intel & Apple Silicon M1–M4)
+```bash
+xcode-select --install 2>/dev/null || true
+git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh
+```
+- **Run anytime:** `./run.sh` · `./run.sh --pet` (native WKWebView transparent Desktop Pet) · `./run.sh --stop` · or double-click **`OpenAmika.command`** in Finder
+
+### Windows 10 / 11
+- **PowerShell (auto-installs Git if needed, then runs [Setup_OpenAmika.bat](Setup_OpenAmika.bat)):**
+  ```powershell
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { winget install -e --id Git.Git --accept-source-agreements --accept-package-agreements; $env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User") }; git clone https://github.com/tmk69545-gif/open-amika-in-rust.git; cd open-amika-in-rust; .\Setup_OpenAmika.bat
+  ```
+- **Command Prompt (`cmd`) / Git Bash:**
+  ```bat
+  git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && Setup_OpenAmika.bat
+  ```
+  *(Or in Git Bash run `./setup.sh` directly.)*
+- **Run anytime:** Double-click **`Start_OpenAmika.bat`** · **`Start_OpenAmika_Pet.bat`** (WebView2 transparent Desktop Pet) · **`Stop_OpenAmika.bat`**
+
+### Android (Termux Standalone)
+1. Install **Termux** ([GitHub Releases](https://github.com/termux/termux-app/releases) / F-Droid) and **Chrome for Android**.
+2. Paste inside Termux:
+   ```bash
+   pkg update -y && pkg install -y git && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh
+   ```
+- **Run anytime:** `bash run_android.sh`, then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
+
+### Update an Existing Installation
+- **Linux / macOS / Android:** `git pull && ./setup.sh --rebuild`
+- **Windows:** `git pull && .\Setup_OpenAmika.bat -Rebuild`
 
 > **Remote Android / Mobile Access (Running Server on PC/Mac):**
 > Run OpenAmika on your Windows/Linux/Mac computer and use [Tailscale Serve](Tailscale_Serve_OpenAmika.bat) (`https://...ts.net`) or set `OPENAMIKA_ALLOWED_HOSTS`, then open the HTTPS URL in Chrome on Android for full voice + webcam access anywhere.
@@ -112,7 +138,7 @@ Open **`http://localhost:53000/guide`** inside OpenAmika to paste and test any o
 |---|---|---|---|
 | **Brain (Fast Cloud)** | **Groq Cloud** | [console.groq.com/keys](https://console.groq.com/keys) · [Models](https://console.groq.com/docs/models) | Fastest free replies (~0.3s); supports Llama / GPT-OSS / Qwen |
 | **Brain & Vision** | **Google AI Studio (Gemini)** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Free multimodal tier (~250–1,500 RPD depending on Flash model) |
-| **Brain (`:free`)** | **OpenRouter Free Tier** | [openrouter.ai/keys](https://openrouter.ai/keys) · [Free Models](https://openrouter.ai/models?max_price=0) | Pick `:free` models with \$0 credit |
+| **Brain (`:free`)** | **OpenRouter Free Tier** | [openrouter.ai/keys](https://openrouter.ai/keys) · [Free Models](https://openrouter.ai/models?max_price=0) | Pick `:free` models with $0 credit |
 | **Brain (100% Offline)** | **Ollama** | [ollama.com/download](https://ollama.com/download) · [Library](https://ollama.com/library) | `ollama pull qwen2.5:3b` (4–8 GB RAM) or `gemma3:27b` (32 GB VRAM) |
 | **Authentic Amika Voice** | **Google Colab Free T4 GPU** | [colab.research.google.com](https://colab.research.google.com) | Upload [scripts/OpenAmika_Free_GPU_Voice.ipynb](scripts/OpenAmika_Free_GPU_Voice.ipynb), select T4 GPU, paste `trycloudflare.com` URL |
 | **Ears (Mic / STT)** | Pure-Rust Groq `whisper-large-v3-turbo` | Uses your Groq key automatically | Zero Python / zero local model RAM needed (~0.4s latency) |
