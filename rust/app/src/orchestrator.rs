@@ -562,7 +562,7 @@ fn open_ui(root: &Path, chat_port: u16, pet: bool, force_guide: bool) {
     }
 
     let url = if force_guide || is_first_launch_guide(root) {
-        format!("http://localhost:{chat_port}/guide")
+        format!("http://localhost:{chat_port}/setup")
     } else {
         format!("http://localhost:{chat_port}")
     };
@@ -864,7 +864,7 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
         if speech_ok { "ready" } else { "slow" }
     );
     if opts.guide || is_first_launch_guide(&root) {
-        println!("  free guide : http://localhost:{speech_port}/guide (first-run wizard)");
+        println!("  setup page : http://localhost:{speech_port}/setup (first-time setup)");
     }
     if let Some(vp) = vision_port_opt {
         println!("  vision     : active http://127.0.0.1:{vp}");

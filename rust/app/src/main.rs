@@ -45,8 +45,9 @@ struct Cli {
     pet: bool,
 
     #[arg(
-        long,
-        help = "Open the Free First-Time Setup Guide page (/guide) on launch"
+        long = "setup",
+        alias = "guide",
+        help = "Open the Setup page (/setup) on launch"
     )]
     guide: bool,
 
@@ -90,7 +91,7 @@ enum Cmd {
         no_browser: bool,
         #[arg(long)]
         pet: bool,
-        #[arg(long)]
+        #[arg(long = "setup", alias = "guide")]
         guide: bool,
     },
     #[command(about = "Run pre-flight checks without starting services")]
@@ -220,9 +221,7 @@ async fn run(cli: Cli) -> ExitCode {
                 println!("  OpenRouter (:free models) : https://openrouter.ai/keys");
                 println!("  Ollama (100% local)       : https://ollama.com/download");
                 println!("  Free GPU Voice (Colab T4) : https://colab.research.google.com");
-                println!(
-                    "\nNext: run `./run.sh` (or `openamika --guide`) to open the interactive guide screen."
-                );
+                println!("\nNext: run `./run.sh` (or `openamika --setup`) to open the Setup page.");
                 ExitCode::SUCCESS
             }
             Err(err) => {

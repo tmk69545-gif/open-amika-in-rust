@@ -31,22 +31,40 @@
       add("ok", "Speech / STT", `${h.device || "?"} · cuda ${h.cuda_available ? "✓ " + (h.gpu_name || "") : "✗ (cpu)"}`);
       setNavDot(1, "ok");
     } catch (error) { add("err", "Speech / STT", String(error.message || error)); setNavDot(1, "err"); }
-    // tts
+    // tts (Cloud/Local GPU OR Zero-GPU Browser Instant Voice)
+    const gStatus = await getJSON("/api/guide/status").catch(() => ({}));
     try {
       const p = await getJSON("/api/tts_probe");
-      add(p.ok ? "ok" : "err", "TTS", `${p.url} · ${p.character}${p.ok ? "" : " · " + (p.error || "unreachable")}`);
-      $("ttsUrlShow").textContent = p.url;
-      $("ttsCharShow").textContent = p.character;
-      $("ttsDot").className = "dot " + (p.ok ? "ok" : "err");
-      $("ttsDotNote").textContent = p.ok ? "reachable" : (p.error || "unreachable — install her voice (envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py), then start OpenAmika");
-      setNavDot(2, p.ok ? "ok" : "err");
-    } catch (_) { add("err", "TTS", "probe failed"); setNavDot(2, "err"); }
+      const browserOn = !!gStatus.browser_tts;
+      const ttsState = (p.ok || browserOn) ? "ok" : "err";
+      const ttsMeta = p.ok
+        ? `${p.url || "server"} · ${p.character || "Amika"}${browserOn ? " (+ instant fallback)" : ""}`
+        : browserOn
+        ? "Zero-GPU Instant Voice (<0.2s · Phone + PC · Unlimited)"
+        : `${p.url || "not set"} · ${p.character || "MekaHime_Amika"} · ${p.error || "unreachable"}`;
+      add(ttsState, "TTS", ttsMeta);
+      $("ttsUrlShow").textContent = p.url || (browserOn ? "Zero-GPU Instant Voice (browser)" : "—");
+      $("ttsCharShow").textContent = p.character || "MekaHime_Amika";
+      $("ttsDot").className = "dot " + ttsState;
+      $("ttsDotNote").textContent = p.ok
+        ? (browserOn ? "GPU server online (+ instant fallback)" : "reachable")
+        : browserOn
+        ? "Instant Zero-GPU voice active (<0.2s)"
+        : "not active — click 1-Click Enable Instant Voice below (or connect Kaggle/Colab GPU)";
+      setNavDot(2, ttsState);
+      syncQuickSetupControls(gStatus, p);
+    } catch (_) {
+      const browserOn = !!gStatus.browser_tts;
+      add(browserOn ? "ok" : "err", "TTS", browserOn ? "Zero-GPU Instant Voice (<0.2s)" : "probe failed");
+      setNavDot(2, browserOn ? "ok" : "err");
+      syncQuickSetupControls(gStatus, { ok: false });
+    }
     // avatar + tools
     try {
       const a = await getJSON("/api/avatar/models");
       const mine = a.models.filter((m) => m.role !== "agent");
       add(mine.length ? "ok" : "err", "Live2D", a.models.length ? a.models.map((m) => m.name + (m.role === "agent" ? " (agent)" : "")).join(", ")
-        + (mine.length ? "" : " — none for her: run envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py") : "no model in avatar/models/ — run envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py (her voice and Live2D model)");
+        + (mine.length ? "" : " — none for her: run ./setup.sh --accept-voice-license") : "no model in avatar/models/ — run ./setup.sh --accept-voice-license");
     } catch (_) { add("err", "Live2D", "registry failed"); }
     try {
       const t = await getJSON("/api/build_f/tools");
@@ -69,6 +87,145 @@
   }
   $("healthRefresh").addEventListener("click", health);
   health();
+
+  function syncQuickSetupControls(g, ttsProbe) {
+    const browserOn = !!g.browser_tts;
+    if ($("setupCompleteBtn")) {
+      $("setupCompleteBtn").textContent = g.first_time
+        ? "Complete Setup & Meet Amika →"
+        : "Open Chat (/use) →";
+    }
+    if ($("browserTtsToggleBtn")) {
+      $("browserTtsToggleBtn").dataset.enabled = browserOn ? "1" : "0";
+      $("browserTtsToggleBtn").textContent = browserOn
+        ? "Disable Zero-GPU Instant Voice"
+        : "1-Click Enable Instant Voice";
+      $("browserTtsToggleBtn").classList.toggle("primary", !browserOn);
+      $("browserTtsStatus").textContent = browserOn
+        ? "Active ✓ (<0.2s · Phone + PC · Unlimited)"
+        : "Off (click button for instant zero-GPU voice)";
+    }
+    if ($("ttsUrlInput") && !$("ttsUrlInput").value.trim() && g.tts_url) {
+      $("ttsUrlInput").value = g.tts_url;
+    }
+    if ($("ttsUrlSaveStatus")) {
+      $("ttsUrlSaveStatus").textContent = g.tts_url
+        ? (ttsProbe && ttsProbe.ok)
+          ? `Online ✓ (${ttsProbe.character || "MekaHime_Amika"})`
+          : "Saved, waiting for Kaggle/Colab tunnel"
+        : "Optional (Zero-GPU voice works without it)";
+    }
+    if ($("visEnabled")) {
+      $("visEnabled").checked = !!g.vision_enabled;
+      if (!$("visModel").value.trim()) {
+        $("visModel").value = g.vision_model || "qwen/qwen3.8-27b";
+      }
+      $("visMode").value = g.vision_mode === "live" ? "live" : "turn";
+      $("visConfigStatus").textContent = g.vision_enabled
+        ? `Enabled (${g.vision_model || "unset"} · ${g.vision_mode || "turn"})`
+        : "Currently disabled";
+    }
+  }
+
+  $("setupCompleteBtn").addEventListener("click", async () => {
+    try {
+      await postAction("/api/guide/save", "guide-save", { guide_done: true });
+      window.location.href = "/use";
+    } catch (error) {
+      toast("Could not save setup state: " + (error.message || error), true);
+    }
+  });
+
+  function speakVoiceTestSample() {
+    if (!("speechSynthesis" in window)) {
+      toast("Browser speech synthesis is unavailable on this browser.", true);
+      return false;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance("Hi! Main Amika hoon, zero-GPU instant voice is ready on your device.");
+      u.lang = "en-IN";
+      u.rate = 1.04;
+      u.pitch = 1.08;
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  $("browserTtsToggleBtn").addEventListener("click", async () => {
+    const next = $("browserTtsToggleBtn").dataset.enabled !== "1";
+    $("browserTtsToggleBtn").disabled = true;
+    try {
+      await postAction("/api/guide/save", "guide-save", { browser_tts: next });
+      if (next) {
+        speakVoiceTestSample();
+        toast("Zero-GPU Instant Voice enabled (<0.2s · Unlimited)!");
+      } else {
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        toast("Zero-GPU Instant Voice disabled.");
+      }
+      await health();
+    } catch (error) {
+      toast(String(error.message || error), true);
+    } finally {
+      $("browserTtsToggleBtn").disabled = false;
+    }
+  });
+
+  $("browserTtsTestBtn").addEventListener("click", () => {
+    if (speakVoiceTestSample()) toast("Playing Zero-GPU browser voice sample…");
+  });
+
+  $("ttsUrlSaveBtn").addEventListener("click", async () => {
+    const tts_url = $("ttsUrlInput").value.trim();
+    $("ttsUrlSaveBtn").disabled = true;
+    $("ttsUrlSaveStatus").textContent = "Saving & probing voice…";
+    try {
+      await postAction("/api/guide/save", "guide-save", { tts_url });
+      const probe = await getJSON("/api/tts_probe").catch(() => ({ ok: false }));
+      toast(
+        !tts_url
+          ? "Cleared GPU TTS URL."
+          : probe.ok
+          ? `Voice connected ✓ (${probe.character || "MekaHime_Amika"})!`
+          : "URL saved, but Kaggle/Colab server did not respond yet.",
+        Boolean(tts_url && !probe.ok)
+      );
+      await health();
+    } catch (error) {
+      toast(String(error.message || error), true);
+    } finally {
+      $("ttsUrlSaveBtn").disabled = false;
+    }
+  });
+
+  $("visSaveBtn").addEventListener("click", async () => {
+    const vision_enabled = $("visEnabled").checked;
+    const vision_model = $("visModel").value.trim() || "qwen/qwen3.8-27b";
+    const vision_mode = $("visMode").value;
+    $("visSaveBtn").disabled = true;
+    try {
+      const res = await postAction("/api/guide/save", "guide-save", {
+        vision_enabled,
+        vision_backend: vision_enabled ? "openai" : "disabled",
+        vision_model,
+        vision_mode,
+      });
+      toast(
+        res.needs_restart
+          ? "Vision settings saved to settings.json — restart ./run.sh once to apply new model/mode."
+          : "Vision settings saved."
+      );
+      await health();
+      loadVision();
+    } catch (error) {
+      toast(String(error.message || error), true);
+    } finally {
+      $("visSaveBtn").disabled = false;
+    }
+  });
 
   // ───────────────────── vision ─────────────────────
   async function loadVision() {
@@ -225,12 +382,12 @@
     $("provOpenrouter").classList.toggle("active", onCloud);
     $("provOllama").classList.toggle("active", onOllama);
     $("provCompat").classList.toggle("active", onCompat);
-    $("provOpenrouter").querySelector("span").textContent = onCloud && !onOllama && !onCompat ? "in use · recommended · her tested models" : "recommended · her tested models · a few dollars a month";
-    $("provOllama").querySelector("span").textContent = onOllama && !onCloud && !onCompat ? "in use · fully local · a 27B+ model" : "fully local · a 27B+ model · a 32 GB GPU or a second PC";
-    $("provCompat").querySelector("span").textContent = onCompat && !onCloud && !onOllama ? "in use · the server set below" : "vLLM, llama.cpp, LM Studio or a hosted API";
+    $("provCompat").querySelector("span").textContent = onCompat && !onCloud && !onOllama ? "in use · active server below" : "Groq (~0.3s Free), Google Gemini Free, vLLM or LM Studio";
+    $("provOpenrouter").querySelector("span").textContent = onCloud && !onOllama && !onCompat ? "in use · OpenRouter models" : "supports :free models ($0 credit) or prepaid credits";
+    $("provOllama").querySelector("span").textContent = onOllama && !onCloud && !onCompat ? "in use · fully local" : "qwen2.5:1.5b/3b on 4–16 GB RAM · gemma3:27b on 32 GB GPU";
     $("orBackNote").hidden = !onOllama && !onCompat;
     $("orBackNote").firstChild.textContent = onCompat && !onOllama ? "She is on an OpenAI-compatible server right now. " : onCompat ? "She is not on OpenRouter right now. " : "She is on Ollama right now. ";
-    if (!provChosen) showProvider(onCompat && !onCloud ? "compat" : onOllama && !onCloud ? "ollama" : "openrouter");
+    if (!provChosen) showProvider(onCompat ? "compat" : onOllama && !onCloud ? "ollama" : onCloud ? "openrouter" : "compat");
     if (kinds.has("openrouter")) loadCatalog(); else $("orGoneNote").hidden = true;
 
     const grid = $("roleGrid");
@@ -399,7 +556,7 @@
       $("compatStatus").textContent = "status unavailable: " + (error.message || error);
       return;
     }
-    if (!$("compatUrl").value.trim()) $("compatUrl").value = info.base_url || "";
+    if (!$("compatUrl").value.trim()) $("compatUrl").value = info.base_url || "https://api.groq.com/openai/v1";
     const models = info.models || [];
     $("compatStatus").textContent = (info.reachable
       ? "Answering · " + (models.length ? models.length + " model(s) detected" : "no models detected yet — press Detect")
@@ -411,13 +568,31 @@
     const select = $("compatModel");
     select.replaceChildren(...(models.length ? models.map((m) => el("option", { value: m.name, text: m.name }))
                                              : [el("option", { value: "", text: "— detect models first —" })]));
-    if (current) select.value = current;
+    if (current) {
+      select.value = current;
+    } else if (models.length) {
+      const names = models.map((m) => m.name);
+      const preferred = names.find((n) => n.includes("llama-3.1-8b-instant") || n.includes("gpt-oss-20b") || n.includes("gemini-2.5-flash-lite"))
+        || names.find((n) => n.includes("gemini-2.5-flash") || n.includes("llama-3.3-70b"))
+        || names[0];
+      if (preferred) select.value = preferred;
+    }
     $("compatUse").disabled = !models.length;
     const roles = Object.keys(inUse);
     $("compatNote").textContent = (info.servers || []).length > 1 ? "The roles run on " + info.servers.length + " servers."
       : roles.length === 4 ? "All four roles run on this server."
       : roles.length ? "On this server: " + roles.join(", ") + "." : "";
   }
+  $("presetGroqBtn").addEventListener("click", () => {
+    $("compatUrl").value = "https://api.groq.com/openai/v1";
+    $("compatKey").focus();
+    toast("Groq URL filled. Paste your gsk_... key and click Detect models.");
+  });
+  $("presetGeminiBtn").addEventListener("click", () => {
+    $("compatUrl").value = "https://generativelanguage.googleapis.com/v1beta/openai";
+    $("compatKey").focus();
+    toast("Google Gemini URL filled. Paste your AIza... key and click Detect models.");
+  });
   $("compatDetect").addEventListener("click", async () => {
     $("compatDetect").disabled = true;
     $("compatStatus").textContent = "asking the server…";
@@ -571,7 +746,7 @@
     avatars = payload.models || [];
     $("avSimpleList").textContent = avatars.length
       ? "Installed models: " + avatars.map((m) => m.name).join(" · ")
-      : "No Live2D model installed yet: envs\\brain\\Scripts\\python.exe scripts\\setup_tts.py installs hers together with her voice. Any other Cubism model works too: put its folder in avatar/models/ and reload this page.";
+      : "No Live2D model installed yet: run ./setup.sh --accept-voice-license (or drop any Cubism .model3.json folder into avatar/models/ and reload).";
     const select = $("avModelSelect");
     select.replaceChildren(...(avatars.length
       ? avatars.map((m) => el("option", { value: m.id, text: m.name }))

@@ -2366,8 +2366,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           el("div", { class: "form-row" }, el("div", { class: "field", style: "flex:2" }, el("label", { text: "Model for all four roles" }), olSelect), useBtn), olWarn, olNote);
         body.append(choice, orPanel, olPanel,
           el("p", { class: "hint" },
-            "Want 100% free setup (Groq, Google AI Studio, OpenRouter :free, or Free Colab GPU Voice)? ",
-            el("a", { class: "editorial-link", href: "/guide", text: "Open the Free First-Time Setup Guide →" })));
+            "Want 100% free setup (Groq, Google AI Studio, OpenRouter :free, Zero-GPU Instant Voice, or Kaggle/Colab GPU Voice)? ",
+            el("a", { class: "editorial-link", href: "/setup", text: "Open the Setup Page →" })));
         // start on whichever she already uses
         getJSON("/api/build_f/models").then((m) => {
           const t = (role) => { const item = ((m.options || {})[role] || []).find((o) => o.key === (m.selections || {})[role]); return item ? item.transport : "openrouter"; };

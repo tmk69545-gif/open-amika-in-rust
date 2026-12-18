@@ -39,7 +39,6 @@
       </a>
       <div class="oa-nav-links">
         <a href="/setup" data-page="setup">Setup</a>
-        <a href="/guide" data-page="guide">Free Guide</a>
         <a href="/tools" data-page="tools">Tools</a>
         <a href="/use" data-page="use">Use</a>
         <a href="/about" data-page="about" class="oa-nav-wide">About</a>
@@ -93,7 +92,6 @@
     el.innerHTML = `
       <div class="links">
         <a href="/setup">Setup</a>
-        <a href="/guide">Free Guide</a>
         <a href="/tools">Tools</a>
         <a href="/use">Use</a>
         <a href="/flow">System flow</a>
@@ -279,9 +277,14 @@
     } catch (_) { add("err", "Speech / STT", "gateway not answering"); }
     // TTS
     try {
-      const p = await getJSON("/api/tts_probe");
-      add(p.ok ? "ok" : "err", "TTS (her voice)", p.ok ? p.url : "unreachable at " + p.url +
-        " — configure free Colab GPU voice in /guide or disable TTS in Setup");
+      const [p, g] = await Promise.all([
+        getJSON("/api/tts_probe"),
+        getJSON("/api/guide/status").catch(() => ({ browser_tts: false })),
+      ]);
+      const browserOn = !!g.browser_tts;
+      add((p.ok || browserOn) ? "ok" : "err", "TTS (her voice)", p.ok ? p.url
+        : browserOn ? "Zero-GPU Instant Voice (<0.2s · unlimited)"
+        : "unreachable" + (p.url ? " at " + p.url : "") + " — enable Zero-GPU Instant Voice or Kaggle/Colab GPU in Setup");
     } catch (_) { add("err", "TTS (her voice)", "probe failed"); }
     // her Live2D model: the Use page's stage needs one; scripts/setup_tts.py installs hers together with her voice
     try {

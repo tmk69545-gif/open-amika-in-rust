@@ -29,7 +29,7 @@ for arg in "$@"; do
     --check) CHECK_ONLY=1; NO_LAUNCH=1; NO_WIZARD=1 ;;
     --no-wizard) NO_WIZARD=1 ;;
     --auto-deps) AUTO_DEPS=1 ;;
-    --pet|--no-browser|--guide) RUN_EXTRA_ARGS+=("$arg") ;;
+    --pet|--no-browser|--setup|--guide) RUN_EXTRA_ARGS+=("$arg") ;;
     -h|--help)
       cat <<'EOF'
 OpenAmika — All-in-One Pure-Rust Setup (Linux / macOS / Android Termux / Git Bash)
@@ -401,5 +401,5 @@ fi
 
 echo ""
 if ask_yes_default "Launch OpenAmika right now? [Y/n] "; then
-  exec "$rs_bin" --root "$root" --guide "${RUN_EXTRA_ARGS[@]}"
+  exec "$rs_bin" --root "$root" --setup "${RUN_EXTRA_ARGS[@]}"
 fi

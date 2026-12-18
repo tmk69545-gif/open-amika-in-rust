@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # OpenAmika — Easy One-Command Runner (Pure Rust)
-# First launch automatically opens the Free Setup Guide (/guide); subsequent launches open /use.
+# First launch automatically opens the Setup page (/setup); subsequent launches open /use.
 if [ -z "${BASH_VERSION:-}" ] || shopt -oq posix; then unset POSIXLY_CORRECT; exec bash "$0" "$@"; fi
 set -euo pipefail
 
@@ -15,8 +15,8 @@ case "${1:-}" in
 OpenAmika — Easy Runner
 
 Usage:
-  ./run.sh             Start OpenAmika (opens Free Setup Guide on first run, Chat UI afterwards)
-  ./run.sh --guide     Start OpenAmika and open the Free First-Time Setup Guide (/guide)
+  ./run.sh             Start OpenAmika (opens Setup page on first run, Chat UI afterwards)
+  ./run.sh --setup     Start OpenAmika and open the Setup page (/setup)
   ./run.sh --pet       Start OpenAmika directly in Companion / Desktop Pet mode
   ./run.sh --check     Run pre-flight check without starting servers
   ./run.sh --status    Check whether OpenAmika is currently running

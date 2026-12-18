@@ -234,8 +234,8 @@ pub fn first_time_guide_pending(root: &Path) -> bool {
 }
 
 pub async fn get_root(State(st): State<AppState>) -> Response {
-    if first_time_guide_pending(&st.paths.root) && st.paths.ui_dir.join("guide.html").is_file() {
-        return Redirect::temporary("/guide").into_response();
+    if first_time_guide_pending(&st.paths.root) && st.paths.ui_dir.join("setup.html").is_file() {
+        return Redirect::temporary("/setup").into_response();
     }
     if st.paths.ui_dir.join("use.html").is_file() {
         Redirect::temporary("/use").into_response()
@@ -244,13 +244,8 @@ pub async fn get_root(State(st): State<AppState>) -> Response {
     }
 }
 
-pub async fn get_ui_guide(State(st): State<AppState>) -> Response {
-    serve_ui_file(
-        &st.paths.ui_dir.join("guide.html"),
-        &st.paths.ui_dir,
-        &st.paths.static_dir,
-        "ui/guide.html",
-    )
+pub async fn get_ui_guide(_st: State<AppState>) -> Response {
+    Redirect::temporary("/setup").into_response()
 }
 
 pub async fn get_ui_use(State(st): State<AppState>) -> Response {

@@ -11,32 +11,33 @@
 <main class="oa-main">
   <div class="oa-page-head rv" style="--d:0">
     <h1>Set <em>her</em> up</h1>
-    <p class="sub">Connect the pieces — speech, voice, brain, body — and shape who she is.</p>
+    <p class="sub">All-in-one setup — connect free cloud APIs (Groq / Google Gemini / OpenRouter), Zero-GPU instant voice, local Ollama, webcam eyes, and personality.</p>
   </div>
 
   <!-- health -->
-  <div class="oa-eyebrow rv" style="--d:1"><span>System health</span><i>状態</i></div>
+  <div class="oa-eyebrow rv" style="--d:1"><span>System health &amp; readiness</span><i>状態</i></div>
   <section class="tech-card rv" style="--d:2">
     <div id="healthRows"><div class="card-hint">Checking…</div></div>
-    <div style="display:flex; gap:12px; margin-top:14px; align-items:center; flex-wrap:wrap;">
+    <div style="display:flex; gap:10px; margin-top:14px; align-items:center; flex-wrap:wrap;">
       <button class="btn small" id="healthRefresh">Re-check</button>
       <button class="btn small" id="meterReset" title="Start a fresh cost display period (the lifetime ledger is kept)">Reset cost meter</button>
-      <span class="card-hint">STT and the embedder run locally and are started by <code>launch.py</code>; her voice server (<code>vendor/tts-engine</code>, installed with her voice and Live2D model by <code>scripts/setup_tts.py</code>) is started by the launcher from <code>settings.json → services.tts</code>, and <code>tts_url</code> points at it. Wiping her memory and resetting her live at the bottom of this page.</span>
+      <button class="btn small primary" id="setupCompleteBtn">Complete Setup &amp; Meet Amika →</button>
+      <span class="card-hint">Speech, embedder, vision, and UI run natively in Rust. Memory wipe &amp; factory reset live in Danger zone below.</span>
     </div>
   </section>
 
   <!-- models -->
-  <div class="oa-eyebrow rv" style="--d:3"><span>Brain · OpenRouter models</span><i>頭脳</i></div>
+  <div class="oa-eyebrow rv" style="--d:3"><span>Brain · Free Cloud &amp; Local models</span><i>頭脳</i></div>
   <section class="tech-card rv" style="--d:4">
     <p class="card-hint" style="margin-bottom:6px">
-      She thinks through four AI roles: <b>surface</b> answers instantly, <b>deep</b> is her real voice,
-      <b>reflection</b> coaches between turns, <b>memory writer</b> remembers. By default all of them run on your OpenRouter key (recommended); a local Ollama model can take any of them below.
+      She thinks through four AI roles: <b>surface</b> answers fast, <b>deep</b> is her main reply,
+      <b>reflection</b> coaches between turns, and <b>memory writer</b> remembers. Pick any <b>1</b> free cloud key (Groq / Gemini / OpenRouter) or run locally with Ollama.
     </p>
     <div class="model-summary" id="modelSummary"><span class="card-hint">Loading current models…</span></div>
     <div class="prov-switch" id="provSwitch" style="margin:12px 0;">
-      <button type="button" class="prov" id="provOpenrouter" data-prov="openrouter"><b>OpenRouter</b><span>recommended · her tested models · a few dollars a month</span></button>
-      <button type="button" class="prov" id="provOllama" data-prov="ollama"><b>Ollama</b><span>fully local · a 27B+ model · a 32 GB GPU or a second PC</span></button>
-      <button type="button" class="prov" id="provCompat" data-prov="compat"><b>OpenAI-compatible</b><span>vLLM, llama.cpp, LM Studio or a hosted API</span></button>
+      <button type="button" class="prov" id="provCompat" data-prov="compat"><b>Free Cloud / OpenAI-compatible</b><span>Groq (~0.3s Free), Google Gemini Free, vLLM or LM Studio</span></button>
+      <button type="button" class="prov" id="provOpenrouter" data-prov="openrouter"><b>OpenRouter</b><span>supports :free models ($0 credit) or prepaid credits</span></button>
+      <button type="button" class="prov" id="provOllama" data-prov="ollama"><b>Ollama (100% local)</b><span>qwen2.5:1.5b/3b on 4–16 GB RAM · gemma3:27b on 32 GB GPU</span></button>
     </div>
     <p class="card-hint" id="modelBusyNote" hidden style="margin:0 0 12px;"></p>
     <div id="orPanel">
@@ -46,7 +47,9 @@
         <button class="btn small primary" id="orKeySave">Save key</button>
         <span class="card-hint" id="orKeyStatus">checking…</span>
       </div>
-      <p class="card-hint" data-simple>Get a key at openrouter.ai → Keys. That's the only account OpenAmika needs, and in almost all cases the better choice: her tested models, for a few dollars a month. OpenRouter is prepaid: add a few dollars of credit first (openrouter.ai/settings/credits); a chat costs about $0.002.</p>
+      <p class="card-hint" data-simple>
+        Get a free key at <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — supports <code>:free</code> models at <a href="https://openrouter.ai/models?max_price=0" target="_blank" rel="noopener">openrouter.ai/models?max_price=0</a> with $0 credit, or prepaid paid models (~$0.002/chat via <a href="https://openrouter.ai/settings/credits" target="_blank" rel="noopener">credits</a>).
+      </p>
       <p class="card-hint" id="orBackNote" hidden>She is on Ollama right now. <button class="editorial-link" id="orBack">Switch back to the OpenRouter preset →</button></p>
       <p class="card-hint" id="orGoneNote" hidden style="color:var(--err)"><span id="orGoneText"></span> <button class="editorial-link" id="orGoneBack">Switch back to the OpenRouter preset →</button></p>
     </div>
@@ -64,52 +67,36 @@
       </div>
       <p class="card-hint" id="olWarn" hidden style="color:var(--err)"></p>
       <p class="card-hint">
-        <b>Use a model of 27B or more</b> — 70B or more gives the full, reliable experience. Smaller models may be
-        really bad: she loses her character, forgets what you told her and breaks her reply format. Install Ollama
-        from <a href="https://ollama.com" target="_blank" rel="noopener">ollama.com</a>, then
-        <code>ollama pull gemma3:27b</code> (17 GB) or <code>ollama pull qwen3:32b</code> (20 GB), press
-        <b>Detect models</b>, pick it and press <b>Use this model</b>.
-      </p>
-      <p class="card-hint">
-        <b>Memory:</b> next to the ~6 GB of her ears, memory and voice (~10 GB with her eyes), a 27B model needs about
-        19 GB of GPU memory, a 32B one about 24 GB and a 70B one 46–50 GB. One 32 GB card (RTX 5090) holds
-        <code>gemma3:27b</code> and all of her, <code>qwen3:32b</code> only with her eyes off
-        (<code>"vision": {"enabled": false}</code> in <code>settings.json</code>); a 70B model needs a 72–96 GB card.
-        With less, run Ollama on another PC (put its address above) — or stay on OpenRouter: in almost all cases it is
-        the better choice, for a few dollars a month. One model for all four roles keeps the GPU from swapping models.
-        Thinking is off for speed except in the reflection role; the context window is set to 16k so her prompts fit.
-        Her memory search already runs locally — with Ollama, nothing leaves your computer. In
-        <b>Professional</b> mode you can mix: a local model for some roles, OpenRouter for others.
+        Install <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com/download</a> and pull a model matching your RAM:
+        <code>ollama pull qwen2.5:1.5b</code> (~1.0 GB, 4–6 GB phones/PCs) ·
+        <code>ollama pull qwen2.5:3b</code> (~1.9 GB, 8–16 GB RAM) ·
+        <code>ollama pull gemma3:27b</code> (~17 GB, 32 GB VRAM GPUs for full character depth).
+        Click <b>Detect models</b>, pick a model, and click <b>Use this model</b> (Ollama runs slower on phone CPUs — for ~0.3s replies use Free Groq in <b>Free Cloud / OpenAI-compatible</b>!).
       </p>
     </div>
     <div id="compatPanel" hidden>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; padding:10px 12px; border:1px solid rgba(255,255,255,.08); border-radius:10px; background:rgba(255,255,255,.025);">
+        <span class="card-hint" style="margin:0;"><b>Free Presets:</b></span>
+        <button type="button" class="btn small" id="presetGroqBtn">Use Groq (~0.3s · Free)</button>
+        <button type="button" class="btn small" id="presetGeminiBtn">Use Google Gemini (Free)</button>
+        <a class="editorial-link" href="https://console.groq.com/keys" target="_blank" rel="noopener">Get Free Groq Key →</a>
+        <a class="editorial-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get Free Gemini Key →</a>
+      </div>
       <div class="form-row" style="margin-bottom:8px;">
-        <div class="field" style="flex:2"><label>Server address</label>
-          <input type="text" id="compatUrl" placeholder="http://127.0.0.1:1234/v1" autocomplete="off"></div>
-        <div class="field" style="flex:2"><label>API key (only if the server asks for one)</label>
-          <input type="password" id="compatKey" placeholder="leave empty to keep the saved key" autocomplete="off"></div>
-        <button class="btn small" id="compatDetect">Detect models</button>
+        <div class="field" style="flex:2"><label>Provider Base URL</label>
+          <input type="text" id="compatUrl" placeholder="https://api.groq.com/openai/v1" autocomplete="off"></div>
+        <div class="field" style="flex:2"><label>API Key (<code>gsk_...</code>, <code>AIza...</code>, or leave empty to reuse saved key)</label>
+          <input type="password" id="compatKey" placeholder="Paste free API key (gsk_... or AIza...)" autocomplete="off"></div>
+        <button class="btn small primary" id="compatDetect">Detect models</button>
         <span class="card-hint" id="compatStatus">checking…</span>
       </div>
       <div class="form-row" style="margin-bottom:8px;">
-        <div class="field" style="flex:2"><label>Model for all four roles</label><select id="compatModel"></select></div>
+        <div class="field" style="flex:2"><label>Model for all four roles (tip: pick <code>llama-3.1-8b-instant</code> on Groq for ~0.3s speed)</label><select id="compatModel"></select></div>
         <button class="btn small primary" id="compatUse">Use this model</button>
         <span class="card-hint" id="compatNote"></span>
       </div>
       <p class="card-hint">
-        Any server with OpenAI's <code>/v1/chat/completions</code> and <code>/v1/models</code>: vLLM
-        (<code>http://127.0.0.1:8000/v1</code>), llama.cpp's server (<code>http://127.0.0.1:8080/v1</code>), LM Studio
-        (<code>http://127.0.0.1:1234/v1</code>), or a hosted API. Plain <code>http</code> is for a server on this PC or
-        your own network; anything else must be <code>https</code>. A key is saved in <code>brain/.env</code> and sent
-        only to the address you entered it for.
-      </p>
-      <p class="card-hint">
-        <b>The model's size matters as much as on Ollama:</b> below 27B parameters she loses her character and breaks her
-        reply format. Load it with a context of at least 16k tokens: her prompts are about 8k, and many servers default
-        to less and cut them silently. A model that thinks at length can use up its whole answer and say nothing, so
-        prefer one with thinking turned off for her surface and deep roles. <b>Her cost tile shows a server of your own at
-        zero</b>. A hosted API is counted only when it reports its charge with each answer (xAI does); otherwise it shows
-        zero too, and bills you on its own account.
+        Works with <b>Groq Cloud</b> (<code>https://api.groq.com/openai/v1</code>), <b>Google AI Studio Gemini</b> (<code>https://generativelanguage.googleapis.com/v1beta/openai</code>), vLLM (<code>http://127.0.0.1:8000/v1</code>), llama.cpp, or LM Studio. Keys are stored locally in <code>brain/.env</code>.
       </p>
     </div>
     <div data-pro>
@@ -126,10 +113,36 @@
   </section>
 
   <!-- voice -->
-  <div class="oa-eyebrow rv" style="--d:5"><span>Voice · TTS &amp; adapter</span><i>声</i></div>
+  <div class="oa-eyebrow rv" style="--d:5"><span>Voice · Zero-GPU Instant, Cloud GPU &amp; adapter</span><i>声</i></div>
   <section class="tech-card rv" style="--d:6">
-    <div class="oa-grid cols-3" style="margin-bottom:14px;">
-      <div class="field"><label>TTS server</label><div id="ttsUrlShow" class="mono" style="padding:9px 2px; color:var(--muted);">—</div></div>
+    <div style="padding:12px 14px; border:1px solid rgba(255,150,185,.28); border-radius:10px; background:rgba(255,150,185,.05); margin-bottom:14px;">
+      <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
+        <b>Option A · 1-Click Instant Zero-GPU Voice (&lt;0.2s · Phone &amp; PC · Unlimited):</b>
+        Works natively in Chrome Android &amp; Desktop using built-in neural voices (Hindi, English, Japanese) with zero Colab/GPU cooldowns (also auto-fallback when GPU server is off).
+      </p>
+      <div class="form-row">
+        <button type="button" class="btn small primary" id="browserTtsToggleBtn">1-Click Enable Instant Voice</button>
+        <button type="button" class="btn small" id="browserTtsTestBtn">Test Instant Voice</button>
+        <span class="card-hint" id="browserTtsStatus">checking…</span>
+      </div>
+    </div>
+
+    <div style="padding-bottom:14px; margin-bottom:14px; border-bottom:1px solid rgba(255,255,255,.08);">
+      <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
+        <b>Option B · Optional Authentic <code>MekaHime_Amika</code> Anime Voice (Kaggle 30h/wk Free T4 x2 or Colab):</b>
+        Upload <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (T4 x2 + Internet On) or <a href="https://colab.research.google.com" target="_blank" rel="noopener">colab.research.google.com</a>, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below:
+      </p>
+      <div class="form-row" style="margin-bottom:12px;">
+        <div class="field" style="flex:3"><label>Kaggle / Colab TTS URL</label>
+          <input type="text" id="ttsUrlInput" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
+        <button type="button" class="btn small" id="ttsUrlSaveBtn">Save &amp; Test GPU URL</button>
+        <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
+        <span class="card-hint" id="ttsUrlSaveStatus">checking…</span>
+      </div>
+    </div>
+
+    <div class="oa-grid cols-3" style="margin-bottom:10px;">
+      <div class="field"><label>Active TTS server</label><div id="ttsUrlShow" class="mono" style="padding:9px 2px; color:var(--muted);">—</div></div>
       <div class="field" data-pro><label>Adapter-off character (settings.json)</label><div id="ttsCharShow" class="mono" style="padding:9px 2px; color:var(--muted);">—</div></div>
       <div class="field"><label>Reachability</label><div style="display:flex;align-items:center;gap:8px;padding:9px 2px;"><span class="dot" id="ttsDot"></span><span class="card-hint" id="ttsDotNote">probing…</span></div></div>
     </div>
@@ -166,19 +179,35 @@
   <div class="oa-eyebrow rv" style="--d:7"><span>Vision · she can see</span><i>視界</i></div>
   <section class="tech-card rv" style="--d:7">
     <div id="visionRows"><div class="card-hint">Checking…</div></div>
+    <div style="border-top:1px solid rgba(255,255,255,.08); margin-top:12px; padding-top:12px;">
+      <div class="form-row" style="margin-bottom:8px;">
+        <label style="display:inline-flex;align-items:center;gap:10px;font-weight:600;">
+          <span class="switch"><input type="checkbox" id="visEnabled"><span class="track"></span></span>
+          Enable Webcam Vision
+        </label>
+      </div>
+      <div class="form-row" style="margin-bottom:6px;">
+        <div class="field" style="flex:2"><label>Vision Model</label>
+          <input type="text" id="visModel" placeholder="qwen/qwen3.8-27b (Groq) or gemini-2.5-flash-lite" autocomplete="off"></div>
+        <div class="field" style="flex:1"><label>Capture Mode</label>
+          <select id="visMode">
+            <option value="turn">turn (on-demand · saves quota)</option>
+            <option value="live">live (continuous polling)</option>
+          </select>
+        </div>
+        <button type="button" class="btn small" id="visSaveBtn">Save Vision Settings</button>
+      </div>
+      <span class="card-hint" id="visConfigStatus">checking…</span>
+    </div>
     <p class="card-hint" data-simple style="margin-top:10px;">
-      Press the camera button on the <a href="/use">Use page</a> stage and she'll see what your camera sees —
+      Press the camera button (or <code>C</code>) on the <a href="/use">Use page</a> (or Companion bar) and she'll see what your camera sees —
       it flows into her replies naturally ("you're holding a mug?").
     </p>
     <div data-pro style="margin-top:10px;">
       <p class="card-hint">
-        A small local VLM (<code>vision/vlm_service.py</code>) subscribes to the gateway's
-        <code>/ws/vlm_feed</code>, describes frames continuously (gated by a scene-change diff), and the
-        gateway suffixes each of your turns with <code>（你在视频中看到：…）</code> while the description is
-        fresh (&le;3 s). Her own latest line is fed back as prompt context, language-matched.
-        Configure in <code>settings.json → vision</code>: <code>qwen3-vl-2b</code> (~4.3 GB VRAM, zh/en/ja — default) ·
-        <code>qwen3-vl-4b</code> (~9 GB, sharper) · <code>qwen2.5-vl-3b</code> · <code>smolvlm2-2.2b</code> /
-        <code>-500m</code> (EN, tiny). Model changes apply on relaunch.
+        OpenAmika's pure-Rust vision service (<code>openamika-vision :8014</code>) subscribes to the gateway's
+        <code>/ws/vlm_feed</code>, describes frames (turn-gated or scene-diff gated), and injects fresh visual context.
+        Works with Groq / Gemini / OpenAI-compatible vision models (recommended on CPU/phone) or local Ollama VLMs. Model changes apply on relaunch.
       </p>
     </div>
   </section>
@@ -575,7 +604,7 @@
           She forgets every remembered conversation and fact, and the transcript is cleared. Her personality, your
           names and every setting stay. A local backup is kept under <code>memory_f/backups/</code>.
           If she is still talking it waits a few seconds; if she is still busy then, <b>Force wipe</b> stops what she
-          is doing. Type <b>WIPE</b> to arm (or run <code>launch.py --wipe-memory</code>).
+          is doing. Type <b>WIPE</b> to arm (or run <code>openamika --wipe-memory --force</code>).
         </p>
         <div class="form-row">
           <div class="field"><label>Confirmation</label><input type="text" id="wipeConfirm" placeholder="WIPE" autocomplete="off"></div>
@@ -614,8 +643,18 @@
   </section>
 
   <!-- links -->
-  <div class="oa-eyebrow rv" style="--d:11"><span>Reference</span><i>図</i></div>
-  <div class="oa-grid cols-3 rv" style="--d:12">
+  <div class="oa-eyebrow rv" style="--d:11"><span>Commands &amp; Reference</span><i>図</i></div>
+  <div class="oa-grid cols-2 rv" style="--d:12">
+    <div class="tech-card">
+      <h3 style="margin-top:0;">Easy Launch Commands (Pure Rust)</h3>
+      <ul style="margin:8px 0 0 18px; padding:0; color:var(--muted); font-size:13px; line-height:1.6;">
+        <li><code>./run.sh</code> — Start OpenAmika (desktop shortcut: <code>OpenAmika.desktop</code> / <code>Start_OpenAmika.bat</code>)</li>
+        <li><code>./run.sh --pet</code> — Launch transparent floating Desktop Pet window</li>
+        <li><code>./run.sh --setup</code> — Open this Setup page directly</li>
+        <li><code>./run_android.sh</code> — Android Termux runner (Chrome at <code>http://127.0.0.1:53000</code>)</li>
+        <li><code>./stop_openamika.sh</code> — Cleanly stop all background OpenAmika services</li>
+      </ul>
+    </div>
     <a class="tech-card" href="/flow" style="display:block;color:inherit;">
       <h3>System flow →</h3><p class="card-hint">Interactive architecture map of the whole pipeline — every socket, port and phase.</p>
     </a>

@@ -2473,10 +2473,10 @@ mod tests {
             .unwrap();
         assert_eq!(bad_host.status(), StatusCode::BAD_REQUEST);
 
-        // First-run root redirect + /guide + /api/guide/status + /api/guide/save
+        // First-run root redirect -> /setup + legacy /guide redirect + /api/guide/status + /api/guide/save
         fs::create_dir_all(tmp.path().join("config")).unwrap();
         fs::create_dir_all(tmp.path().join("scripts")).unwrap();
-        fs::write(tmp.path().join("ui/guide.html"), "<html>Guide</html>").unwrap();
+        fs::write(tmp.path().join("ui/setup.html"), "<html>Setup</html>").unwrap();
         fs::write(
             tmp.path().join("scripts/OpenAmika_Free_GPU_Voice.ipynb"),
             r#"{"cells":[]}"#,
@@ -2496,7 +2496,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(root_redir.status(), StatusCode::TEMPORARY_REDIRECT);
-        assert_eq!(root_redir.headers().get("location").unwrap(), "/guide");
+        assert_eq!(root_redir.headers().get("location").unwrap(), "/setup");
+
+        let legacy_guide = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/guide")
+                    .header(HOST, "127.0.0.1:53000")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(legacy_guide.status(), StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(legacy_guide.headers().get("location").unwrap(), "/setup");
 
         let save_resp = app
             .clone()

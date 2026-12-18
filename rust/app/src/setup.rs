@@ -810,7 +810,7 @@ pub async fn run_setup_wizard(
             "  OpenRouter (:free)  : https://openrouter.ai/keys  | Colab T4 Voice: https://colab.research.google.com"
         );
         println!(
-            "  Paste any key later at http://localhost:53000/guide (skipping interactive prompt in --auto mode)."
+            "  Paste any key later at http://localhost:53000/setup (skipping interactive prompt in --auto mode)."
         );
     } else {
         println!("\n[Step 4/5] Free API Keys & Voice (Step-by-Step)");
@@ -885,7 +885,7 @@ pub async fn run_setup_wizard(
 
         println!("\n  Voice Options (Zero-GPU Instant Voice is ready on Phone & PC by default!):");
         println!(
-            "    - Instant Zero-GPU Voice (<0.2s, unlimited): already enabled in /guide & /use!"
+            "    - Instant Zero-GPU Voice (<0.2s, unlimited): already enabled in /setup & /use!"
         );
         println!("    - Authentic MekaHime_Amika Anime GPU Voice (optional):");
         println!(
@@ -935,7 +935,7 @@ pub async fn run_setup_wizard(
     #[cfg(target_os = "windows")]
     println!("  Double-click Start_OpenAmika.bat  (or Start_OpenAmika_Pet.bat for Desktop Pet)");
     #[cfg(target_os = "android")]
-    println!("  ./run_android.sh  -> then open http://127.0.0.1:53000/guide in Android Chrome");
+    println!("  ./run_android.sh  -> then open http://127.0.0.1:53000/setup in Android Chrome");
     #[cfg(not(any(target_os = "windows", target_os = "android")))]
     println!("  ./run.sh          (or `./run.sh --pet` for transparent Desktop Pet)");
     Ok(())

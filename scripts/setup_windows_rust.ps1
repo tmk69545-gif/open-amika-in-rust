@@ -142,6 +142,6 @@ if (-not $NoLaunch) {
         $DoLaunch = [string]::IsNullOrWhiteSpace($LaunchAns) -or $LaunchAns -match "^[Yy]"
     }
     if ($DoLaunch) {
-        & $AppExe --root $Root --guide
+        & $AppExe --root $Root --setup
     }
 }

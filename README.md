@@ -42,7 +42,7 @@
 
 ### Common Requirements (All Platforms)
 - [Rust Toolchain (`rustup`)](https://rustup.rs) + `git` (for compiling from source)
-- A modern browser (`Chromium` / `Chrome` / `Edge` / `Firefox` / `Safari`) for `/use` & `/guide`
+- A modern browser (`Chromium` / `Chrome` / `Edge` / `Firefox` / `Safari`) for `/setup` & `/use`
 - `ffmpeg` *(optional — recommended on Linux/macOS/Windows/Android for native webcam capture fallback)*
 - **At least 1 Free Brain Provider Key** *(see [100% Free API & Voice Links](#-100-free-api--voice-links) below — $0 required)*
 
@@ -77,7 +77,7 @@ One command (`--auto`) automatically sets up **all local components** on every p
 sudo apt update && sudo apt install -y git curl build-essential pkg-config libssl-dev ffmpeg libwebkit2gtk-4.1-dev libgtk-3-dev
 git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && ./setup.sh --auto
 ```
-- **Run anytime:** `./run.sh` (`/guide` on first launch, `/use` afterwards) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop` · desktop shortcut `OpenAmika.desktop`
+- **Run anytime:** `./run.sh` (`/setup` on first launch, `/use` afterwards) · `./run.sh --setup` (open Setup UI) · `./run.sh --pet` (transparent Desktop Pet) · `./run.sh --stop` · desktop shortcut `OpenAmika.desktop`
 
 ### Linux (Arch / Manjaro / EndeavourOS)
 ```bash
@@ -127,7 +127,7 @@ git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amik
      pkg update -y && apt full-upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" && pkg install -y openssl git rust clang cmake make pkg-config tur-repo && git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amika-in-rust && bash setup.sh --source --auto
      ```
    *(Running `bash setup.sh` without `--auto` also asks interactively `[1] Pre-compiled` vs `[2] Compile on phone`.)*
-- **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + `termux-wake-lock`), then open **`http://127.0.0.1:53000/guide`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
+- **Run anytime:** `bash run_android.sh` (auto-starts `ollama serve` + `termux-wake-lock`), then open **`http://127.0.0.1:53000/setup`** in Android Chrome (`127.0.0.1` grants Microphone & Camera access).
 
 ### Desktop Pre-Compiled 1-Command Setup (No Compiler / No Visual Studio Required)
 - **Linux (`x86_64`, includes WebKitGTK Pet):**
@@ -155,7 +155,7 @@ git clone https://github.com/tmk69545-gif/open-amika-in-rust.git && cd open-amik
 
 ## 🆓 100% Free API & Voice Links
 
-Open **`http://localhost:53000/guide`** inside OpenAmika to paste and test any of these in 1 click:
+Open **`http://localhost:53000/setup`** inside OpenAmika to paste keys, enable 1-click Zero-GPU Instant Voice (`<0.2s`), or connect Kaggle/Colab GPU voice:
 
 | Component | Free Provider / Option | Direct Signup / Download Link | Notes |
 |---|---|---|---|
