@@ -717,6 +717,80 @@
 
   // current turn's id; audio tagged for another turn is dropped (classic-console guard)
   let ttsTurnBase = "";
+  let browserTtsEnabled = false, browserVoiceEpoch = 0, serverTtsTurnSeen = "", browserSpeechUnlocked = false;
+  let cachedSpeechVoices = ("speechSynthesis" in window) ? (window.speechSynthesis.getVoices() || []) : [];
+  if ("speechSynthesis" in window && typeof window.speechSynthesis.addEventListener === "function") {
+    window.speechSynthesis.addEventListener("voiceschanged", () => {
+      cachedSpeechVoices = window.speechSynthesis.getVoices() || [];
+    });
+  }
+
+  function unlockBrowserSpeech() {
+    if (browserSpeechUnlocked || !browserTtsEnabled || !("speechSynthesis" in window)) return;
+    browserSpeechUnlocked = true;
+    try {
+      const u = new SpeechSynthesisUtterance("");
+      u.volume = 0;
+      window.speechSynthesis.speak(u);
+    } catch (_) {}
+  }
+
+  function cleanSpokenText(raw) {
+    return String(raw || "")
+      .replace(/\[[^\]]{1,24}\]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function pickBrowserVoice(text) {
+    const lang = /[\u0900-\u097F]/.test(text) ? "hi-IN"
+      : /[\u3040-\u30FF\u4E00-\u9FFF]/.test(text) ? "ja-JP"
+      : "en-IN";
+    const prefix = lang.slice(0, 2);
+    const voices = (("speechSynthesis" in window) && window.speechSynthesis.getVoices()) || cachedSpeechVoices || [];
+    const pool = voices.filter((v) => String(v.lang || "").toLowerCase().startsWith(prefix));
+    const list = pool.length ? pool : voices.filter((v) => String(v.lang || "").toLowerCase().startsWith("en"));
+    const preferred = list.find((v) => /google|natural|nanami|swara|heera|samantha|aria|jenny|zira|female/i.test(v.name || ""));
+    return { lang, voice: preferred || list[0] || null };
+  }
+
+  function stopBrowserVoice() {
+    browserVoiceEpoch++;
+    if ("speechSynthesis" in window) {
+      try { window.speechSynthesis.cancel(); } catch (_) {}
+    }
+    avatar.setSpeechLipSync(false);
+  }
+
+  function speakBrowserVoice(text, tone, appendQueue) {
+    if (!browserTtsEnabled || !$("voiceOutToggle").checked || !("speechSynthesis" in window)) return;
+    const cleaned = cleanSpokenText(text);
+    if (!cleaned) return;
+    if (!appendQueue) stopBrowserVoice();
+    const epoch = browserVoiceEpoch;
+    const picked = pickBrowserVoice(cleaned);
+    const u = new SpeechSynthesisUtterance(cleaned);
+    u.lang = picked.lang;
+    if (picked.voice) u.voice = picked.voice;
+    u.rate = 1.04;
+    u.pitch = 1.08;
+    const volEl = $("volSlider");
+    const rawVol = volEl && volEl.value !== "" ? Number(volEl.value) : 1;
+    u.volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 1;
+    u.onstart = () => {
+      if (epoch !== browserVoiceEpoch) return;
+      avatar.setSpeechLipSync(true);
+      $("hudSay").textContent = cleaned;
+    };
+    u.onend = u.onerror = () => {
+      if (epoch !== browserVoiceEpoch) return;
+      if (!window.speechSynthesis.speaking && !window.speechSynthesis.pending) {
+        avatar.setSpeechLipSync(false);
+      }
+    };
+    if (tone) avatar.surfaceEmotion(tone);
+    try { window.speechSynthesis.speak(u); } catch (_) {}
+  }
 
   function setPowerUI(state, detail) {
     micShown = micActive;
@@ -786,6 +860,7 @@
 
       ws = null;
       stopMic(true);
+      stopBrowserVoice();
       avatar.flush();
       resetEmote();
       if (wsWanted) {
@@ -809,6 +884,7 @@
     wsWanted = false;
     clearTimeout(reconnectTimer);
     stopMic(true);
+    stopBrowserVoice();
     if (ws) { try { ws.close(); } catch (_) {} ws = null; }
     avatar.flush();
     resetEmote();  // the retired socket's onclose is ignored, so explicit disconnect owns this cleanup
@@ -818,6 +894,7 @@
 
   $("powerBtn").addEventListener("click", () => {
     if (petBlocked()) return;
+    unlockBrowserSpeech();
     if (wsWanted) disconnect(); else connect();
   });
 
@@ -1264,7 +1341,12 @@ registerProcessor('pcm-pusher', PCMPusher);`;
 
   if (!PET) {
     refreshPet(true);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshPet(false); });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        refreshPet(false);
+        refreshVoiceModeState();
+      }
+    });
     window.addEventListener("focus", () => refreshPet(false));
   }
 
@@ -1322,6 +1404,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
   $("sayForm").addEventListener("submit", (event) => {
     event.preventDefault();
     if (petBlocked()) return;
+    unlockBrowserSpeech();
     const text = $("sayInput").value.trim();
     if (!text || !ws || ws.readyState !== 1) return;
     ws.send(JSON.stringify({ type: "text", text }));
@@ -1331,12 +1414,31 @@ registerProcessor('pcm-pusher', PCMPusher);`;
   });
   $("stopBtn").addEventListener("click", () => {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "stop" }));
+    stopBrowserVoice();
     avatar.flush();
     $("hudSay").textContent = "";
   });
   $("voiceOutToggle").addEventListener("change", () => {
+    if (!$("voiceOutToggle").checked) stopBrowserVoice();
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "settings", voice_output: $("voiceOutToggle").checked }));
   });
+  if ($("browserTtsToggle")) {
+    $("browserTtsToggle").addEventListener("change", async () => {
+      const next = $("browserTtsToggle").checked;
+      try {
+        const res = await postAction("/api/guide/save", "guide-save", { browser_tts: next });
+        browserTtsEnabled = !!(res && typeof res.browser_tts === "boolean" ? res.browser_tts : next);
+        $("browserTtsToggle").checked = browserTtsEnabled;
+        if (!browserTtsEnabled) stopBrowserVoice();
+        else speakBrowserVoice("Instant zero-GPU voice ready.", null, false);
+        refreshVoiceModeState();
+        toast(browserTtsEnabled ? "Zero-GPU instant voice enabled (<0.2s)." : "Zero-GPU instant voice disabled.");
+      } catch (err) {
+        $("browserTtsToggle").checked = browserTtsEnabled;
+        toast((err && err.message) || "Could not update voice mode.", true);
+      }
+    });
+  }
   $("injectBtn").addEventListener("click", () => {
     const text = $("injectInput").value.trim();
     if (text && ws && ws.readyState === 1) {
@@ -1362,9 +1464,11 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         // Barge-in (ported from the classic console): the server's gate confirmed the
         // user is really speaking and has already voided the turn + its TTS queue —
         // stop local playback NOW, with ack suppression for the killed chunk.
+        stopBrowserVoice();
         avatar.flush();
         resetEmote();
         ttsTurnBase = "";
+        serverTtsTurnSeen = "";
         $("hudSay").textContent = "";
         $("hudHear").textContent = "…";
         break;
@@ -1377,6 +1481,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           // turn change: adopt the new turn id; stop any leftover audio (safety net —
           // the voice path already stopped at speech_start)
           ttsTurnBase = msg.turn_id || "";
+          serverTtsTurnSeen = "";
+          stopBrowserVoice();
           avatar.flush();
           resetEmote();
           $("hudSay").textContent = "";
@@ -1391,6 +1497,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         // their turn id so their audio passes the stale-turn guard
         if (msg.proactive && msg.turn_id) {
           ttsTurnBase = msg.turn_id;
+          serverTtsTurnSeen = "";
+          stopBrowserVoice();
           avatar.flush();
           resetEmote();
         }
@@ -1401,8 +1509,10 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         if (line) chatAdd("her", "Amika", line);
         if (msg.tone) avatar.surfaceEmotion(msg.tone);
         emote.deepExpected = msg.mode === "say+think" || msg.mode === "think";   // the deep layer is up next
-        if (msg.surface_tts_done) surfaceClosed();     // nothing more to play for the surface (maybe nothing at all)
-        else refreshEmote();                           // the last surface chunk is still coming: it will carry surface_last
+        if (msg.surface_tts_done) {
+          surfaceClosed();                             // nothing more to play for the surface (maybe nothing at all)
+          if (line && !serverTtsTurnSeen) speakBrowserVoice(line, msg.tone || null, false);
+        } else refreshEmote();                         // the last surface chunk is still coming: it will carry surface_last
         break;
       }
       case "ai_deep_done": {
@@ -1410,6 +1520,9 @@ registerProcessor('pcm-pusher', PCMPusher);`;
           ? msg.segments.map((s) => s.text).join(" ")
           : (msg.speech || "");
         if (spoken) chatAdd("her", "Amika", spoken, msg.thought ? "心想 · " + msg.thought : null);
+        if (spoken && msg.deep_tts_done !== false && !serverTtsTurnSeen && emote.queuedOther === 0 && !emote.playingKind) {
+          speakBrowserVoice(spoken, null, true);
+        }
         emote.deepExpected = false;                    // the deep has answered: her thinking is over, whatever the audio does
         setDeepPending(false);
         break;
@@ -1417,6 +1530,8 @@ registerProcessor('pcm-pusher', PCMPusher);`;
       case "tts_audio":
         if (ttsTurnBase && msg.turn_id && !String(msg.turn_id).startsWith(ttsTurnBase)) break; // stale turn
         if (!msg.audio_b64) break;
+        serverTtsTurnSeen = ttsTurnBase || String(msg.turn_id || "active");
+        stopBrowserVoice();
         {
           const meta = { ack: true, turn_id: msg.turn_id, idx: msg.idx, text: msg.text || "", emotion: msg.emotion,
                          kind: msg.kind || null, surfaceLast: !!msg.surface_last };
@@ -1463,6 +1578,7 @@ registerProcessor('pcm-pusher', PCMPusher);`;
         break;
       case "stop_audio":
         // Unlock on the Setup page stopped what she was doing: her voice stops here too
+        stopBrowserVoice();
         avatar.flush();
         resetEmote();
         $("hudSay").textContent = "";
@@ -1721,7 +1837,16 @@ registerProcessor('pcm-pusher', PCMPusher);`;
     statusTimer = setTimeout(pollStatus, wsWanted ? 15000 : 60000);
   }
   pollStatus();
-  getJSON("/api/tts_probe").then((p) => setNavDot(2, p.ok ? "ok" : "err")).catch(() => setNavDot(2, "err"));
+  async function refreshVoiceModeState() {
+    const [p, g] = await Promise.all([
+      getJSON("/api/tts_probe").catch(() => ({ ok: false })),
+      getJSON("/api/guide/status").catch(() => ({ browser_tts: false })),
+    ]);
+    browserTtsEnabled = !!g.browser_tts;
+    if ($("browserTtsToggle")) $("browserTtsToggle").checked = browserTtsEnabled;
+    setNavDot(2, (p.ok || browserTtsEnabled) ? "ok" : "err");
+  }
+  refreshVoiceModeState();
 
   // ── tool dialogue: what she asked her helpers (Hermes, nanoMuse…) and what came back ──
   const toolLog = $("toolLog"), toolCard = $("toolDialogCard"), toolDot = $("toolDot");

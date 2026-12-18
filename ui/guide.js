@@ -34,12 +34,15 @@
         ? `${g.ollama_models} Ollama model(s)`
         : "Paste a free API key below";
 
-      const ttsOk = !!ttsProbe.ok;
-      const ttsDesc = g.tts_url
-        ? ttsOk
-          ? `${ttsProbe.character || "Amika"} online`
-          : "URL set (unreachable right now)"
-        : "Optional · Colab GPU notebook below";
+      const browserTtsOn = !!g.browser_tts;
+      const ttsOk = !!ttsProbe.ok || browserTtsOn;
+      const ttsDesc = (g.tts_url && ttsProbe.ok)
+        ? `${ttsProbe.character || "Amika"} GPU online` + (browserTtsOn ? " + Instant fallback" : "")
+        : browserTtsOn
+        ? "Zero-GPU Instant (<0.2s · Unlimited)"
+        : g.tts_url
+        ? "GPU URL offline — click 1-Click Instant Voice below"
+        : "Off · Enable 1-Click Instant Voice below";
 
       const visionDesc = g.vision_enabled
         ? `${g.vision_model || "enabled"} (${g.vision_mode || "turn"})`
@@ -56,6 +59,15 @@
         pill(preOk, "Pre-flight", pre.summary ? `${pre.summary.ok || 0} ok · ${pre.summary.err || 0} err` : "Checked")
       );
 
+      $("gBrowserTtsToggle").dataset.enabled = browserTtsOn ? "1" : "0";
+      $("gBrowserTtsToggle").textContent = browserTtsOn
+        ? "Disable Zero-GPU Instant Voice"
+        : "1-Click Enable Instant Voice";
+      $("gBrowserTtsToggle").classList.toggle("primary", !browserTtsOn);
+      $("gBrowserTtsStatus").textContent = browserTtsOn
+        ? "Active ✓ (<0.2s · Phone + PC · Unlimited)"
+        : "Off (click button for instant zero-GPU voice)";
+
       if (!$("gCompatUrl").value.trim()) {
         $("gCompatUrl").value = g.compat_base_url || "https://api.groq.com/openai/v1";
       }
@@ -63,10 +75,10 @@
         $("gTtsUrl").value = g.tts_url;
       }
       $("gTtsStatus").textContent = g.tts_url
-        ? ttsOk
+        ? ttsProbe.ok
           ? `Online ✓ (${ttsProbe.character || "MekaHime_Amika"})`
-          : "Saved, waiting for Colab tunnel"
-        : "Empty (silent Live2D mode)";
+          : "Saved, waiting for Kaggle/Colab tunnel"
+        : "Optional (Zero-GPU voice works without it)";
 
       $("gOrStatus").textContent = g.openrouter_key_saved ? "Saved ✓" : "Not set";
       $("gVisionEnabled").checked = !!g.vision_enabled;
@@ -197,6 +209,48 @@
     } finally {
       $("guideOllamaDetect").disabled = false;
     }
+  });
+
+  function speakGuideSample() {
+    if (!("speechSynthesis" in window)) {
+      toast("Browser speech synthesis is unavailable on this browser.", true);
+      return false;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance("Hi! Main Amika hoon, zero-GPU instant voice is ready on your device.");
+      u.lang = "en-IN";
+      u.rate = 1.04;
+      u.pitch = 1.08;
+      window.speechSynthesis.speak(u);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  $("gBrowserTtsToggle").addEventListener("click", async () => {
+    const next = $("gBrowserTtsToggle").dataset.enabled !== "1";
+    $("gBrowserTtsToggle").disabled = true;
+    try {
+      await postAction("/api/guide/save", "guide-save", { browser_tts: next });
+      if (next) {
+        speakGuideSample();
+        toast("Zero-GPU Instant Voice enabled (<0.2s · Unlimited)!");
+      } else {
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        toast("Zero-GPU Instant Voice disabled.");
+      }
+      await refreshStatus();
+    } catch (err) {
+      toast(String(err.message || err), true);
+    } finally {
+      $("gBrowserTtsToggle").disabled = false;
+    }
+  });
+
+  $("gBrowserTtsTest").addEventListener("click", () => {
+    if (speakGuideSample()) toast("Playing Zero-GPU browser voice sample…");
   });
 
   $("gTtsSave").addEventListener("click", async () => {

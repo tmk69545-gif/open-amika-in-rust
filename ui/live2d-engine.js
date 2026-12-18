@@ -707,7 +707,29 @@
   // chunk's trailing pause — a proactive turn firing the instant her last sentence ended — left the old
   // pause timer alive; it started a second chunk beside the new turn's first one, and from then on two
   // chains ran in parallel: she spoke two different sentences at the same time (2026-10-24).
-  let playEpoch = 0, pauseTimer = null, chunkStarting = false;
+  let playEpoch = 0, pauseTimer = null, chunkStarting = false, synthLipSyncTimer = null;
+
+  function setSpeechLipSync(active) {
+    if (synthLipSyncTimer) { clearInterval(synthLipSyncTimer); synthLipSyncTimer = null; }
+    if (!active || !live2dModel || !live2dModel.internalModel) {
+      if (!currentAudioSource) {
+        lastMouthOpen = 0; lastMouthForm = 0;
+        pendingMouthOpen = 0; pendingMouthForm = 0;
+      }
+      return;
+    }
+    lipSyncEnabled = true;
+    synthLipSyncTimer = setInterval(() => {
+      if (currentAudioSource || !live2dModel || !live2dModel.internalModel) return;
+      const t = performance.now() * 0.015;
+      const env = 0.22 + 0.55 * Math.abs(Math.sin(t) * Math.cos(t * 0.61 + 0.7));
+      const gain = Math.max(0.5, Math.min(1.8, lipSyncCalibration.sensitivity * 0.75));
+      pendingMouthOpen = Math.min(0.88, env * gain);
+      pendingMouthForm = 0.16 * Math.sin(t * 0.73);
+      lastMouthOpen = pendingMouthOpen;
+      lastMouthForm = pendingMouthForm;
+    }, 50);
+  }
 
   function flush() {
     // Barge-in semantics (ported from the original console's stopAllTTS): stop every
@@ -721,6 +743,7 @@
     currentMeta = null;
     if (currentAudioSource) { try { currentAudioSource.stop(); } catch (_) {} }
     currentAudioSource = null;
+    setSpeechLipSync(false);
     audioPlaying = false;
     chunkStarting = false;
     _emotionAudioPlaying = false;
@@ -1281,7 +1304,7 @@
       } catch (_) { return false; }
     },
 
-    playChunk, playBuffer, flush, surfaceEmotion, outputLevel, notifyResize,
+    playChunk, playBuffer, flush, setSpeechLipSync, surfaceEmotion, outputLevel, notifyResize,
     attachPortrait, detachPortrait, ensureAudio, setPaused,
     setBusy, setOverlay, setOverlayMotion, loadAgent, setAgentVisible, setAgentBase, setAgentState, converse, anchors,
     previewEmotion(key) { handleEmotionChange(key); },

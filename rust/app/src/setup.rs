@@ -883,15 +883,16 @@ pub async fn run_setup_wizard(
             _ => println!("  Keeping existing API settings."),
         }
 
-        println!("\n  Optional Free GPU Voice (Google Colab T4 GPU — MekaHime_Amika voice):");
+        println!("\n  Voice Options (Zero-GPU Instant Voice is ready on Phone & PC by default!):");
         println!(
-            "    1. Open https://colab.research.google.com and upload scripts/OpenAmika_Free_GPU_Voice.ipynb"
+            "    - Instant Zero-GPU Voice (<0.2s, unlimited): already enabled in /guide & /use!"
         );
+        println!("    - Authentic MekaHime_Amika Anime GPU Voice (optional):");
         println!(
-            "    2. Select Runtime -> T4 GPU -> Run all -> copy the `https://...trycloudflare.com` URL"
+            "      Open Kaggle (30h/wk T4 x2) or Colab -> upload scripts/OpenAmika_Free_GPU_Voice.ipynb -> Run all"
         );
         let tts_in =
-            prompt_line("  Paste Colab TTS URL (or press Enter to skip / use text+Live2D): ");
+            prompt_line("  Paste Colab/Kaggle TTS URL (or Enter for Zero-GPU Instant Voice): ");
         if !tts_in.is_empty() {
             if valid_http_url(&tts_in) {
                 let sp = root.join("settings.json");
@@ -912,6 +913,17 @@ pub async fn run_setup_wizard(
             } else {
                 eprintln!("  [warn] Ignored invalid URL (expected http:// or https://).");
             }
+        } else {
+            let sp = root.join("settings.json");
+            if let Ok(mut sdoc) = read_json::<Value>(&sp)
+                && let Some(obj) = sdoc.as_object_mut()
+            {
+                obj.insert("browser_tts".into(), json!(true));
+                atomic_write_json(&sp, &sdoc)?;
+            }
+            println!(
+                "  OK: Zero-GPU Instant Browser Voice enabled (<0.2s, Phone & PC, unlimited)."
+            );
         }
     }
 

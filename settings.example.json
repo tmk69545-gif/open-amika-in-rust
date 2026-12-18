@@ -5,7 +5,8 @@
   "messengers_port": 5215,
   "local_model_url": "http://127.0.0.1:11434/v1/chat/completions",
   "speech_device": "cpu",
-  "tts_url": "http://127.0.0.1:8002",
+  "tts_url": "",
+  "browser_tts": true,
   "tts_character": "MekaHime_Amika",
   "embedder": {
     "port": 8011,

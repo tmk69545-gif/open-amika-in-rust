@@ -404,6 +404,13 @@ fn count_avatar_models(models_dir: &std::path::Path) -> usize {
         .count()
 }
 
+fn browser_tts_enabled(settings: &Value) -> bool {
+    settings
+        .get("browser_tts")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
 fn validate_http_url_opt(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/').to_string();
     if trimmed.is_empty() {
@@ -455,6 +462,7 @@ async fn get_guide_status(State(st): State<AppState>) -> Json<Value> {
         "guide_done": guide_done,
         "onboarded": onboarded,
         "tts_url": st.current_tts_url(),
+        "browser_tts": browser_tts_enabled(&settings),
         "compat_base_url": compat.get("base_url").and_then(Value::as_str).unwrap_or(""),
         "compat_key_saved": compat_key_saved,
         "openrouter_key_saved": openrouter_key_saved,
@@ -523,6 +531,13 @@ async fn post_guide_save(
             settings_dirty = true;
         }
         st.set_tts_url(&clean);
+    }
+
+    if let Some(browser_tts) = payload.get("browser_tts").and_then(Value::as_bool)
+        && let Some(obj) = settings.as_object_mut()
+    {
+        obj.insert("browser_tts".into(), json!(browser_tts));
+        settings_dirty = true;
     }
 
     let has_vision_update = [
@@ -634,6 +649,7 @@ async fn post_guide_save(
     Json(json!({
         "ok": true,
         "tts_url": st.current_tts_url(),
+        "browser_tts": browser_tts_enabled(&settings),
         "needs_restart": needs_restart,
     }))
     .into_response()
@@ -2492,7 +2508,7 @@ mod tests {
                     .header("origin", "http://127.0.0.1:53000")
                     .header("x-build-f-action", "guide-save")
                     .body(Body::from(
-                        r#"{"tts_url":"https://demo.trycloudflare.com","guide_done":true}"#,
+                        r#"{"tts_url":"https://demo.trycloudflare.com","browser_tts":true,"guide_done":true}"#,
                     ))
                     .unwrap(),
             )
@@ -2519,6 +2535,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(status_json["tts_url"], "https://demo.trycloudflare.com");
+        assert_eq!(status_json["browser_tts"], true);
         assert_eq!(status_json["guide_done"], true);
 
         let root_after = app

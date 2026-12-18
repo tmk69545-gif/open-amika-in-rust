@@ -517,6 +517,11 @@ pub fn ensure_settings(root: &Path, cpu_low_mem: bool, check_only: bool) -> Resu
             {
                 tts.insert("enabled".into(), serde_json::Value::Bool(false));
             }
+            if obj.get("tts_url").and_then(|v| v.as_str()) == Some("http://127.0.0.1:8002") {
+                obj.insert("tts_url".into(), serde_json::Value::String(String::new()));
+            }
+            obj.entry("browser_tts")
+                .or_insert(serde_json::Value::Bool(true));
         }
     }
     let rendered = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())? + "\n";
@@ -691,6 +696,7 @@ mod tests {
         assert_eq!(saved["speech_device"], "cpu");
         assert_eq!(saved["services"]["tts"]["enabled"], false);
         assert_eq!(saved["vision"]["enabled"], false);
+        assert_eq!(saved["browser_tts"], true);
 
         let env_msg = ensure_env_file(tmp.path(), false).unwrap();
         assert!(env_msg.contains("no OpenRouter key"));

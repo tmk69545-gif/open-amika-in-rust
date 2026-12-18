@@ -571,6 +571,9 @@ impl SioBridgeClient {
         is_tts: bool,
         ev_tx: mpsc::UnboundedSender<DialogInternalMsg>,
     ) -> bool {
+        if http_url.trim().is_empty() {
+            return false;
+        }
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let ws_url = to_ws_sio_url(&http_url);
         let Ok((ws_stream, _)) =
@@ -1861,9 +1864,12 @@ impl DialogMachine {
                 if produced {
                     self.pump_tts_queue();
                 }
+                let deep_tts_pending = self.tts_inflight.as_ref().is_some_and(|i| i.kind == "deep")
+                    || self.tts_queue.iter().any(|q| q.kind == "deep");
                 let mut out = data;
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert("type".into(), json!("ai_deep_done"));
+                    obj.insert("deep_tts_done".into(), json!(!deep_tts_pending));
                 }
                 self.send_ws(out);
             }

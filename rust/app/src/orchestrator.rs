@@ -733,9 +733,14 @@ pub async fn launch_stack(opts: LaunchOptions) -> Result<(), String> {
         .as_ref()
         .and_then(|s| s.get("tts_url"))
         .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| format!("http://127.0.0.1:{}", tts_port_opt.unwrap_or(8002)));
+        .unwrap_or_else(|| {
+            tts_port_opt
+                .map(|tp| format!("http://127.0.0.1:{tp}"))
+                .unwrap_or_default()
+        });
 
     if let Some(tp) = tts_port_opt
         && !external_tts_handled

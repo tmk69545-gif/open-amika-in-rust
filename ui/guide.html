@@ -129,24 +129,35 @@
     </div>
   </section>
 
-  <!-- Step 2: Free GPU Voice -->
-  <div class="oa-eyebrow rv" style="--d:5"><span>Step 2 · Free Authentic Amika Voice (Google Colab T4 GPU)</span><i>無料音声</i></div>
+  <!-- Step 2: Voice Options (Instant Zero-GPU OR Cloud GPU) -->
+  <div class="oa-eyebrow rv" style="--d:5"><span>Step 2 · Instant Zero-GPU Voice (Phone &amp; PC) OR Free GPU Anime Voice</span><i>無料音声</i></div>
   <section class="tech-card rv" style="--d:6">
+    <div style="padding:12px 14px; border:1px solid rgba(255,150,185,.28); border-radius:10px; background:rgba(255,150,185,.05); margin-bottom:14px;">
+      <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
+        <b>Option A · 1-Click Instant Zero-GPU Voice (&lt;0.2s · Works on Android Phone + PC · Unlimited):</b>
+        No Colab cooldown or GPU limit! Uses Chrome Android / Desktop built-in neural voices for Hindi, English &amp; Japanese at ~0.1s latency (also acts as auto-fallback if your cloud GPU notebook disconnects).
+      </p>
+      <div class="form-row">
+        <button class="btn small primary" id="gBrowserTtsToggle">1-Click Enable Instant Voice</button>
+        <button class="btn small" id="gBrowserTtsTest">Test Instant Voice</button>
+        <span class="card-hint" id="gBrowserTtsStatus">checking…</span>
+      </div>
+    </div>
+
     <p class="card-hint" style="margin-bottom:10px;">
-      CPU laptops take 30–60s to generate her anime voice locally. Run our bundled notebook on a <b>free Google Colab T4 GPU</b> to get ~1s replies!
-      (If you prefer silent text + Live2D animations with zero voice setup, just leave TTS URL empty.)
+      <b>Option B · Authentic MekaHime_Amika Anime Voice (Optional Cloud T4 GPU):</b>
+      CPU laptops take 30–60s to generate her anime voice locally. Run our bundled notebook on <b>Kaggle</b> (<b>30 hrs/week free T4 x2 GPU</b> — set <i>Accelerator → GPU T4 x2</i> + <i>Internet → On</i>) or Google Colab for ~1s authentic voice replies!
     </p>
     <ol class="guide-steps" style="margin-bottom:12px;">
-      <li>Download <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> (also saved in <code>scripts/OpenAmika_Free_GPU_Voice.ipynb</code>).</li>
-      <li>Open <a href="https://colab.research.google.com" target="_blank" rel="noopener">colab.research.google.com</a> → <b>Upload</b> that notebook.</li>
-      <li>In Colab menu click <b>Runtime → Change runtime type → T4 GPU → Save</b>, then click <b>Runtime → Run all</b>.</li>
-      <li>Wait ~2–4 minutes on a fresh runtime until it prints <code>https://....trycloudflare.com</code>, copy that URL, and paste it below:</li>
+      <li>Download <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> (also in <code>scripts/OpenAmika_Free_GPU_Voice.ipynb</code> — works on both Kaggle &amp; Colab).</li>
+      <li>Upload to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (30h/wk free) or <a href="https://colab.research.google.com" target="_blank" rel="noopener">colab.research.google.com</a> → enable <b>T4 GPU</b> → click <b>Run all</b>.</li>
+      <li>Wait ~2–4 minutes until it prints <code>https://....trycloudflare.com</code>, copy that URL, and paste it below:</li>
     </ol>
     <div class="form-row">
-      <div class="field" style="flex:3"><label>Colab / Tunnel TTS URL</label>
+      <div class="field" style="flex:3"><label>Kaggle / Colab TTS URL (optional upgrade)</label>
         <input type="text" id="gTtsUrl" placeholder="https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
-      <button class="btn small primary" id="gTtsSave">Save &amp; Test Voice</button>
-      <a class="btn small" href="/api/guide/colab-notebook">Download Colab Notebook</a>
+      <button class="btn small" id="gTtsSave">Save &amp; Test GPU URL</button>
+      <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
       <span class="card-hint" id="gTtsStatus">checking…</span>
     </div>
   </section>

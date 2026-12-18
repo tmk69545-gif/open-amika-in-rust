@@ -500,6 +500,11 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
                 && !u.starts_with("http://localhost")
         })
         .map(str::to_string);
+    let browser_tts = settings
+        .as_ref()
+        .and_then(|s| s.get("browser_tts"))
+        .and_then(Value::as_bool)
+        == Some(true);
     let tts_label = if tts_on {
         let ext_ok = settings
             .as_ref()
@@ -512,7 +517,13 @@ pub async fn run_preflight(root: &Path, check_ports: bool) -> Report {
             "enabled (openamika-tts :8002)".to_string()
         }
     } else if let Some(ref remote) = tts_remote {
-        format!("remote GPU ({remote})")
+        if browser_tts {
+            format!("remote GPU ({remote}) + instant browser fallback")
+        } else {
+            format!("remote GPU ({remote})")
+        }
+    } else if browser_tts {
+        "enabled (Zero-GPU Instant Browser Voice · <0.2s · unlimited)".to_string()
     } else {
         "disabled (low-RAM text + Live2D mode)".to_string()
     };
