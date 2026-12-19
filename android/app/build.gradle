@@ -11,7 +11,7 @@ android {
         applicationId 'io.openamika.app'
         minSdk 26
         targetSdk 36
-        versionCode 124
+        versionCode 125
         versionName '1.1.5-offline'
 
         ndk {

@@ -493,6 +493,8 @@ final class AmikaModelsBridge {
             conn.setReadTimeout(10_000);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Origin", AmikaRuntimeService.BASE_URL);
+            conn.setRequestProperty("Sec-Fetch-Site", "same-origin");
             conn.setRequestProperty("X-Build-F-Action", action);
             try (OutputStream out = conn.getOutputStream()) {
                 out.write(body.getBytes(StandardCharsets.UTF_8));
