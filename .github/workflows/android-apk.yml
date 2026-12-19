@@ -104,22 +104,38 @@ jobs:
           fi
           cp "$SERVER" "$JNI/libllama-server.so"
           chmod 755 "$JNI/libllama-server.so"
-          # Stage companion shared libraries required by libllama-server.so.
+          # Copy only libllama-server.so, its transitive NEEDED libs, and runtime CPU backends, then strip.
           while IFS= read -r -d '' lib; do
             base=$(basename "$lib")
             cp -L "$lib" "$JNI/$base"
             chmod 755 "$JNI/$base"
           done < <(find /tmp/llama-dl \( -type f -o -type l \) -name 'lib*.so*' -print0)
-          # Normalize any libfoo.so.1 style copies only if needed and keep SONAME clean.
-          echo "=== libllama-server.so NEEDED ==="
+          # Remove unused llama.cpp CLI/bench/quantize/perplexity impl libs not needed by llama-server.
+          rm -f "$JNI"/libllama-batched-bench-impl.so \
+                "$JNI"/libllama-bench-impl.so \
+                "$JNI"/libllama-cli-impl.so \
+                "$JNI"/libllama-completion-impl.so \
+                "$JNI"/libllama-fit-params-impl.so \
+                "$JNI"/libllama-perplexity-impl.so \
+                "$JNI"/libllama-quantize-impl.so
+          echo "=== libllama-server.so & impl NEEDED ==="
           "$READELF" -d "$JNI/libllama-server.so" | grep NEEDED || true
-          echo "=== libllama-server.so LOAD alignment ==="
-          "$READELF" -l "$JNI/libllama-server.so" | grep -A1 LOAD | head -n 12 || true
-          if "$READELF" -d "$JNI/libllama-server.so" | grep -q "libc++_shared.so" && [[ ! -f "$JNI/libc++_shared.so" ]]; then
-            LIBCPP=$(find "$ANDROID_NDK_HOME" -path "*/aarch64-linux-android/libc++_shared.so" | head -n 1)
-            cp "$LIBCPP" "$JNI/libc++_shared.so"
-            chmod 755 "$JNI/libc++_shared.so"
-          fi
+          "$READELF" -d "$JNI/libllama-server-impl.so" | grep NEEDED || true
+          # Copy libc++_shared.so from NDK if any staged lib requires it.
+          for so in "$JNI"/lib*.so*; do
+            if "$READELF" -d "$so" 2>/dev/null | grep -q "libc++_shared.so" && [[ ! -f "$JNI/libc++_shared.so" ]]; then
+              LIBCPP=$(find "$ANDROID_NDK_HOME" -path "*/aarch64-linux-android/libc++_shared.so" | head -n 1)
+              cp "$LIBCPP" "$JNI/libc++_shared.so"
+              chmod 755 "$JNI/libc++_shared.so"
+              break
+            fi
+          done
+          # Strip debug symbols from large llama.cpp shared libs (leave tiny libllama-server.so stub intact).
+          for so in "$JNI"/libggml*.so "$JNI"/libllama-*.so "$JNI"/libllama.so "$JNI"/libmtmd*.so; do
+            if [[ -f "$so" && "$(basename "$so")" != "libllama-server.so" ]]; then
+              "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-debug "$so" 2>/dev/null || true
+            fi
+          done
           ls -lh "$JNI"
 
       - name: Download & stage official Sherpa-ONNX v1.12.40 + Piper amy-medium-int8 offline TTS
@@ -137,6 +153,15 @@ jobs:
             cp /tmp/sherpa-dl/aar/jni/arm64-v8a/*.so "$JNI/"
             chmod 755 "$JNI/"*.so
           fi
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          if [[ -f "$JNI/libsherpa-onnx-jni.so" ]]; then
+            "$READELF" -d "$JNI/libsherpa-onnx-jni.so" | grep NEEDED || true
+            if "$READELF" -d "$JNI/libsherpa-onnx-jni.so" | grep -q "libc++_shared.so" && [[ ! -f "$JNI/libc++_shared.so" ]]; then
+              LIBCPP=$(find "$ANDROID_NDK_HOME" -path "*/aarch64-linux-android/libc++_shared.so" | head -n 1)
+              cp "$LIBCPP" "$JNI/libc++_shared.so"
+              chmod 755 "$JNI/libc++_shared.so"
+            fi
+          fi
           echo "=== Verify OfflineTts API signature ==="
           javap -cp "$LIBS/sherpa-onnx.jar" com.k2fsa.sherpa.onnx.OfflineTts
           javap -cp "$LIBS/sherpa-onnx.jar" com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
@@ -152,6 +177,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m pip install --quiet pillow
           chmod +x android/prepare_assets.sh
           ./android/prepare_assets.sh --no-avatar --assets-only
           ASSETS="android/app/src/main/assets/openamika"
