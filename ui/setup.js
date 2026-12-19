@@ -778,30 +778,58 @@
       return;
     }
     if (!$("compatUrl").value.trim()) $("compatUrl").value = info.base_url || "https://api.groq.com/openai/v1";
-    const models = info.models || [];
+    const allModels = info.models || [];
+    const isChatModel = (id) => {
+      const l = String(id || "").toLowerCase();
+      return !["whisper", "orpheus", "prompt-guard", "tts", "embed", "moderation", "safeguard", "guard"].some((k) => l.includes(k));
+    };
+    const models = allModels.filter((m) => isChatModel(m.name));
     $("compatStatus").textContent = (info.reachable
-      ? "Answering · " + (models.length ? models.length + " model(s) detected" : "no models detected yet — press Detect")
+      ? "Answering · " + (models.length ? models.length + " chat model(s)" : "no chat models detected yet — press Detect")
       : (info.error ? info.base_url + " cannot be used: " + info.error : "not answering at " + info.base_url)
         + (models.length ? " (" + models.length + " model(s) remembered)" : ""))
       + (info.key_saved ? " · key saved" : "");
     const inUse = info.in_use || {};
-    const current = inUse.deep || inUse.surface || "";
-    const select = $("compatModel");
-    select.replaceChildren(...(models.length ? models.map((m) => el("option", { value: m.name, text: m.name }))
-                                             : [el("option", { value: "", text: "— detect models first —" })]));
-    if (current) {
-      select.value = current;
-    } else if (models.length) {
-      const names = models.map((m) => m.name);
-      const preferred = names.find((n) => n.includes("llama-3.1-8b-instant") || n.includes("gpt-oss-20b") || n.includes("gemini-2.5-flash-lite"))
-        || names.find((n) => n.includes("gemini-2.5-flash") || n.includes("llama-3.3-70b"))
-        || names[0];
-      if (preferred) select.value = preferred;
-    }
+    const names = models.map((m) => m.name);
+    const fillSelect = (sel, wanted, fallback) => {
+      if (!sel) return;
+      sel.replaceChildren(...(models.length
+        ? models.map((m) => el("option", { value: m.name, text: m.name }))
+        : [el("option", { value: "", text: "— detect models first —" })]));
+      if (wanted && names.includes(wanted)) sel.value = wanted;
+      else if (fallback && names.includes(fallback)) sel.value = fallback;
+    };
+    // Smart distinct defaults when picking locally on the page
+    const pickDistinct = (prefs, used) => {
+      for (const p of prefs) {
+        const hit = names.find((n) => n.toLowerCase().includes(p) && !used.has(n));
+        if (hit) { used.add(hit); return hit; }
+      }
+      const next = names.find((n) => !used.has(n)) || names[0] || "";
+      if (next) used.add(next);
+      return next;
+    };
+    const usedInit = new Set();
+    const defDeep = pickDistinct(["qwen3.8-27b", "llama-3.3-70b", "qwen", "gemini-2.5-pro", "gemini-2.5-flash", "gpt-oss-120b"], usedInit);
+    const defMemory = pickDistinct(["llama-3.1-8b-instant", "gpt-oss-20b", "gemini-2.5-flash-lite", "qwen", "3b", "1.5b"], usedInit);
+    const defReflect = pickDistinct(["gpt-oss-120b", "llama-3.3-70b", "qwen", "gemini-2.5-flash"], usedInit);
+    const defSurface = pickDistinct(["llama-3.1-8b-instant", "allam", "flash-lite", "flash", "8b", "7b", "0.5b", "gpt-oss-20b"], usedInit);
+    fillSelect($("compatModel"), inUse.deep || inUse.surface || "", defSurface);
+    fillSelect($("compatRoleSurface"), inUse.surface, defSurface);
+    fillSelect($("compatRoleDeep"), inUse.deep, defDeep);
+    fillSelect($("compatRoleReflection"), inUse.reflection, defReflect);
+    fillSelect($("compatRoleMemory"), inUse.memory_write, defMemory);
     $("compatUse").disabled = !models.length;
+    if ($("compatAutoSplit")) $("compatAutoSplit").disabled = !models.length;
+    if ($("compatSaveRoles")) $("compatSaveRoles").disabled = !models.length;
     const roles = Object.keys(inUse);
-    $("compatNote").textContent = (info.servers || []).length > 1 ? "The roles run on " + info.servers.length + " servers."
-      : roles.length === 4 ? "All four roles run on this server."
+    const uniqueCount = new Set(Object.values(inUse).filter(Boolean)).size;
+    $("compatNote").textContent = (info.servers || []).length > 1
+      ? "The roles run on " + info.servers.length + " servers."
+      : roles.length === 4 && uniqueCount > 1
+      ? `Using ${uniqueCount} different models across 4 roles ✓`
+      : roles.length === 4
+      ? "Warning: all 4 roles share 1 model — tap Auto-Split Different Models!"
       : roles.length ? "On this server: " + roles.join(", ") + "." : "";
   }
   $("presetGroqBtn").addEventListener("click", () => {
@@ -821,12 +849,36 @@
       const r = await postAction("/api/build_f/compat/detect", "compat-detect", { base_url: $("compatUrl").value.trim(), api_key: $("compatKey").value.trim() });
       $("compatKey").value = "";
       const n = (r.models || []).length;
-      toast(n ? n + " model(s) detected — pick one and press Use this model." : "The server answered, but lists no chat models: load one first.", !n);
+      toast(n ? n + " model(s) detected — tap Auto-Split Different Models!" : "The server answered, but lists no chat models: load one first.", !n);
       await loadCompat();
       loadModels();   // the role grid now offers these models too
     } catch (error) { $("compatStatus").textContent = String(error.message || error); toast(String(error.message || error), true); }
     finally { $("compatDetect").disabled = false; }
   });
+  if ($("compatAutoSplit")) {
+    $("compatAutoSplit").addEventListener("click", () => {
+      switchModels("/api/build_f/compat/use", "compat-use", { mode: "split" }, () => {
+        toast("Auto-split complete: different model assigned to each role!");
+        loadModels(); loadCompat();
+      });
+    });
+  }
+  if ($("compatSaveRoles")) {
+    $("compatSaveRoles").addEventListener("click", () => {
+      const selections = {
+        surface: ($("compatRoleSurface") && $("compatRoleSurface").value) || "",
+        deep: ($("compatRoleDeep") && $("compatRoleDeep").value) || "",
+        reflection: ($("compatRoleReflection") && $("compatRoleReflection").value) || "",
+        memory_write: ($("compatRoleMemory") && $("compatRoleMemory").value) || "",
+      };
+      if (Object.values(selections).some((v) => !v)) { toast("Pick a model for all 4 roles first.", true); return; }
+      const uniq = new Set(Object.values(selections)).size;
+      switchModels("/api/build_f/compat/use", "compat-use", { selections }, () => {
+        toast(`Saved 4 roles (${uniq} unique model(s)) ✓`, uniq < 2);
+        loadModels(); loadCompat();
+      });
+    });
+  }
   $("compatUse").addEventListener("click", () => {
     const model = $("compatModel").value;
     if (!model) { toast("Detect models first.", true); return; }

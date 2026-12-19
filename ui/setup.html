@@ -117,11 +117,31 @@
         <button class="btn small primary" id="compatDetect">Detect models</button>
         <span class="card-hint" id="compatStatus">checking…</span>
       </div>
-      <div class="form-row" style="margin-bottom:8px;">
-        <div class="field" style="flex:2"><label>Model for all four roles (tip: pick <code>llama-3.1-8b-instant</code> on Groq for ~0.3s speed)</label><select id="compatModel"></select></div>
-        <button class="btn small primary" id="compatUse">Use this model</button>
-        <span class="card-hint" id="compatNote"></span>
+      <div style="margin:10px 0 8px; padding:12px 14px; border:1px solid rgba(255,255,255,.12); border-radius:14px; background:rgba(255,255,255,.03);">
+        <p class="card-hint" style="margin:0 0 8px;">
+          <b>Use a different model per role</b> (prevents Groq rate limits &amp; lets fast models handle Surface while stronger models handle Deep/Reflection):
+        </p>
+        <div class="form-row" style="margin-bottom:8px;">
+          <div class="field"><label>Surface (fast quick reply)</label><select id="compatRoleSurface"></select></div>
+          <div class="field"><label>Deep (main personality reply)</label><select id="compatRoleDeep"></select></div>
+        </div>
+        <div class="form-row" style="margin-bottom:10px;">
+          <div class="field"><label>Reflection (background coach)</label><select id="compatRoleReflection"></select></div>
+          <div class="field"><label>Memory writer (extracts facts)</label><select id="compatRoleMemory"></select></div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button type="button" class="btn small primary" id="compatAutoSplit">Auto-Split Different Models</button>
+          <button type="button" class="btn small" id="compatSaveRoles">Save 4 Roles</button>
+          <span class="card-hint" id="compatNote"></span>
+        </div>
       </div>
+      <details class="oa-details" style="margin-top:6px;">
+        <summary>Or set one model on all 4 roles</summary>
+        <div class="form-row" style="padding:10px 14px;">
+          <div class="field" style="flex:2"><label>Single model for all 4 roles</label><select id="compatModel"></select></div>
+          <button class="btn small" id="compatUse">Use on all 4</button>
+        </div>
+      </details>
       <p class="card-hint">
         Works with <b>Groq Cloud</b> (<code>https://api.groq.com/openai/v1</code>), <b>Google AI Studio Gemini</b> (<code>https://generativelanguage.googleapis.com/v1beta/openai</code>), vLLM (<code>http://127.0.0.1:8000/v1</code>), llama.cpp, or LM Studio. Keys are stored locally in <code>brain/.env</code>.
       </p>

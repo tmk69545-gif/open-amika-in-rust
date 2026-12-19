@@ -6,8 +6,8 @@ on:
     paths:
       - 'android/**'
       - 'ui/**'
-      - 'rust/brain-rs/src/persona.rs'
-      - 'rust/speech-rs/src/server.rs'
+      - 'rust/brain-rs/**'
+      - 'rust/speech-rs/**'
       - '.github/workflows/android-apk.yml'
   workflow_dispatch:
 

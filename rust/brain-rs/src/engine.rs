@@ -1506,21 +1506,86 @@ async fn post_compat_use(
         )
             .into_response();
     };
-    let model = body
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if model.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"ok": false, "error": "Specify model id."})),
-        )
-            .into_response();
-    }
     let mut sel = BTreeMap::new();
-    for &r in crate::providers::ROLES {
-        sel.insert(r.to_string(), format!("{r}:compat:{model}"));
+    if let Some(custom) = body.get("selections").and_then(Value::as_object) {
+        for &r in crate::providers::ROLES {
+            if let Some(raw) = custom.get(r).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                let key = if raw.contains(':') && raw.starts_with(&format!("{r}:")) {
+                    raw.to_string()
+                } else {
+                    format!("{r}:compat:{raw}")
+                };
+                sel.insert(r.to_string(), key);
+            }
+        }
+        if sel.len() != crate::providers::ROLES.len() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok": false, "error": "Provide a model for each role: surface, deep, reflection, memory_write."})),
+            )
+                .into_response();
+        }
+    } else if body.get("mode").and_then(Value::as_str) == Some("split") {
+        let status = roles.compat_status(None, false).await;
+        let chat_models: Vec<String> = status
+            .get("models")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m.get("name").and_then(Value::as_str))
+            .filter(|id| {
+                let l = id.to_ascii_lowercase();
+                !["whisper", "orpheus", "prompt-guard", "tts", "embed", "moderation", "safeguard", "guard"]
+                    .iter()
+                    .any(|kw| l.contains(kw))
+            })
+            .map(str::to_string)
+            .collect();
+        if chat_models.is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok": false, "error": "Detect chat models first."})),
+            )
+                .into_response();
+        }
+        let mut used = std::collections::HashSet::new();
+        let pick = |prefs: &[&str], used: &mut std::collections::HashSet<String>| -> String {
+            for p in prefs {
+                if let Some(m) = chat_models.iter().find(|m| m.to_ascii_lowercase().contains(p) && !used.contains(*m)) {
+                    used.insert(m.clone());
+                    return m.clone();
+                }
+            }
+            if let Some(m) = chat_models.iter().find(|m| !used.contains(*m)) {
+                used.insert(m.clone());
+                return m.clone();
+            }
+            chat_models[0].clone()
+        };
+        let deep = pick(&["qwen3.8-27b", "llama-3.3-70b", "qwen", "gemini-2.5-pro", "gemini-2.5-flash", "gpt-oss-120b"], &mut used);
+        let memory_write = pick(&["llama-3.1-8b-instant", "gpt-oss-20b", "gemini-2.5-flash-lite", "qwen", "3b", "1.5b"], &mut used);
+        let reflection = pick(&["gpt-oss-120b", "llama-3.3-70b", "qwen", "gemini-2.5-flash"], &mut used);
+        let surface = pick(&["llama-3.1-8b-instant", "allam", "flash-lite", "flash", "8b", "7b", "0.5b", "gpt-oss-20b"], &mut used);
+        sel.insert("deep".to_string(), format!("deep:compat:{deep}"));
+        sel.insert("surface".to_string(), format!("surface:compat:{surface}"));
+        sel.insert("reflection".to_string(), format!("reflection:compat:{reflection}"));
+        sel.insert("memory_write".to_string(), format!("memory_write:compat:{memory_write}"));
+    } else {
+        let model = body
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if model.is_empty() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok": false, "error": "Specify model id, mode=split, or selections map."})),
+            )
+                .into_response();
+        }
+        for &r in crate::providers::ROLES {
+            sel.insert(r.to_string(), format!("{r}:compat:{model}"));
+        }
     }
     match roles.set_selections(sel) {
         Ok(v) => Json(v).into_response(),
