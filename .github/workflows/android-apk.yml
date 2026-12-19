@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -225,10 +225,24 @@ jobs:
           echo "=== Key APK contents ==="
           unzip -l "$OUT" | grep -E "libopenamika\.so|libllama-server\.so|libsherpa-onnx-jni\.so|tts/.*\.onnx|OpenAmika_Free_GPU_Voice\.ipynb" || true
           ls -lh "$OUT"
-          sha256sum "$OUT" | tee dist/SHA256SUMS.txt
+          (cd dist && sha256sum "$(basename "$OUT")" > SHA256SUMS-android-apk.txt)
+          cat dist/SHA256SUMS-android-apk.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: openamika-android-offline-apk
           path: dist/*
           retention-days: 14
+
+      - name: Publish clean offline APK to GitHub Releases (latest & v1.1.5)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for TAG in latest v1.1.5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" dist/OpenAmika-v1.1.5-arm64-v8a-offline.apk dist/SHA256SUMS-android-apk.txt --clobber
+              echo "Published clean offline APK to release: $TAG"
+            fi
+          done
