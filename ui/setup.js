@@ -191,11 +191,25 @@
   }
 
   $("setupCompleteBtn").addEventListener("click", async () => {
+    const btn = $("setupCompleteBtn");
+    btn.disabled = true;
     try {
       await postAction("/api/guide/save", "guide-save", { guide_done: true });
+      // Mark onboarded in build_f.json WITHOUT sending timezone (Android lacks /usr/share/zoneinfo).
+      try {
+        const identity = { onboarded: true };
+        const userName = $("pUser") && $("pUser").value.trim();
+        const city = $("pCity") && $("pCity").value.trim();
+        if (userName) identity.user_name = userName;
+        if (city) identity.city = city;
+        await postAction("/api/build_f/persona/identity", "persona-identity", identity);
+      } catch (_) {}
+      try { sessionStorage.removeItem("openamika-setup-banner-dismissed"); } catch (_) {}
       window.location.href = "/use";
     } catch (error) {
       toast("Could not save setup state: " + (error.message || error), true);
+    } finally {
+      btn.disabled = false;
     }
   });
 
@@ -723,7 +737,15 @@
       toast((r.models || []).length ? (r.models || []).length + " local model(s) detected — pick one and press Use this model." : "Ollama answered, but it has no models yet: ollama pull gemma3:27b (or another model of 27B or more)", !(r.models || []).length);
       await loadOllama();
       loadModels();   // the role grid now offers the local models too
-    } catch (error) { $("olStatus").textContent = String(error.message || error); toast(String(error.message || error), true); }
+    } catch (error) {
+      const raw = String(error.message || error);
+      const url = $("olUrl").value.trim() || "http://127.0.0.1:11434";
+      const friendly = /unconfirmed/i.test(raw)
+        ? `Ollama isn't running at ${url} — start Ollama (or Termux: ollama serve), or pick Free Cloud / Groq (~0.3s).`
+        : raw;
+      $("olStatus").textContent = friendly;
+      toast(friendly, true);
+    }
     finally { $("olDetect").disabled = false; }
   });
   // under 27B parameters she does not hold her character (common.js smallModelWarning)
@@ -1242,19 +1264,33 @@
     toast("Edits discarded.");
   });
   $("pIdentitySave").addEventListener("click", async () => {
+    const base = {
+      persona_name: $("pName").value.trim() || "Amika",
+      user_name: $("pUser").value.trim() || "User",
+      city: $("pCity").value.trim(),
+    };
+    const tz = $("pTimezone").value;
+    let result;
+    let tzSkipped = false;
     try {
-      const result = await postAction("/api/build_f/persona/identity", "persona-identity", {
-        persona_name: $("pName").value.trim() || "Amika", user_name: $("pUser").value.trim() || "User",
-        timezone: $("pTimezone").value, city: $("pCity").value.trim(),
-      });
-      $("pIdentityNote").textContent = result.note || "";
+      try {
+        result = await postAction("/api/build_f/persona/identity", "persona-identity", Object.assign({}, base, tz ? { timezone: tz } : {}));
+      } catch (tzErr) {
+        if (!/Invalid IANA timezone/i.test(String(tzErr.message || tzErr))) throw tzErr;
+        // Android has no /usr/share/zoneinfo; retry saving name/city without timezone so it succeeds cleanly.
+        result = await postAction("/api/build_f/persona/identity", "persona-identity", base);
+        tzSkipped = true;
+      }
+      $("pIdentityNote").textContent = tzSkipped
+        ? "Saved name & city (timezone skipped — Android lacks system tzdata)."
+        : (result.note || "");
       showClock(result.clock);
       const name = $("pUser").value.trim();
       if (name) {
         try { await postAction("/api/name_pronunciation", "name-pronunciation", { name, say_as: $("pSayAs").value.trim() }); }
         catch (error) { toast("Pronunciation guide not saved: " + (error.message || error), true); }
       }
-      toast("Saved — she calls you " + (result.user_name || "that") + (result.city ? " and lives in " + result.city : "") + ".");
+      toast("Saved — she calls you " + (result.user_name || "that") + (result.city ? " and lives in " + result.city : "") + (tzSkipped ? " (timezone unchanged)." : "."));
     } catch (error) { toast(String(error.message || error), true); }
   });
   // her voice says your name (with the guide typed above, as-is): /api/tts_say → one <audio>
@@ -2624,4 +2660,216 @@
   ["msgDiscordState", "msgTelegramState"].forEach((id) => { $(id).textContent = "Checking…"; });
   msgLoad();
   setInterval(msgLoad, 10000);
+
+  // ───────────────────── organized category tabs ─────────────────────
+  (function initSetupTabs() {
+    const bar = $("setupTabs");
+    if (!bar) return;
+    const btns = [...bar.querySelectorAll("[data-stab]")];
+    const panels = [...document.querySelectorAll("[data-stab-panel]")];
+    function apply(tab) {
+      const valid = btns.some((b) => b.dataset.stab === tab) ? tab : "status";
+      btns.forEach((b) => {
+        const on = b.dataset.stab === valid;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+      });
+      panels.forEach((p) => {
+        const show = valid === "all" || p.dataset.stabPanel === valid;
+        p.classList.toggle("setup-tab-hidden", !show);
+      });
+      try { sessionStorage.setItem("openamika-setup-tab", valid); } catch (_) {}
+    }
+    btns.forEach((b) => b.addEventListener("click", () => {
+      apply(b.dataset.stab);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }));
+    let initial = "status";
+    try { initial = sessionStorage.getItem("openamika-setup-tab") || "status"; } catch (_) {}
+    if (location.hash === "#brain") initial = "brain";
+    else if (location.hash === "#voice") initial = "voice";
+    else if (location.hash === "#vision") initial = "vision";
+    apply(initial);
+  })();
+
+  // ───────────────────── mobile-compatible local models (Android GGUF / Ollama) ─────────────────────
+  (function initMobileModels() {
+    const grid = $("mmGrid");
+    const ramPill = $("mmRamPill");
+    const engineNote = $("mmEngineNote");
+    const summaryEl = $("mmSummary");
+    if (!grid || !ramPill || !engineNote) return;
+
+    const FALLBACK_CATALOG = [
+      { id: "qwen2.5-0.5b", name: "Qwen2.5 0.5B Instruct", quant: "Q4_K_M", ram_hint: "4 GB+ RAM · Ultra-light", tag: "Fastest", ollama_cmd: "ollama pull qwen2.5:0.5b", approx_bytes: 491000000, url: "https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf?download=true" },
+      { id: "gemma-3-1b", name: "Gemma 3 1B IT", quant: "Q4_K_M", ram_hint: "6 GB+ RAM · Natural chat", tag: "Compact", ollama_cmd: "ollama pull gemma3:1b", approx_bytes: 806000000, url: "https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF/resolve/main/google_gemma-3-1b-it-Q4_K_M.gguf?download=true" },
+      { id: "qwen2.5-1.5b", name: "Qwen2.5 1.5B Instruct", quant: "Q4_K_M", ram_hint: "6–8 GB RAM · Balanced", tag: "Recommended", ollama_cmd: "ollama pull qwen2.5:1.5b", approx_bytes: 986000000, url: "https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf?download=true", recommended: true },
+      { id: "qwen2.5-3b", name: "Qwen2.5 3B Instruct", quant: "Q4_K_M", ram_hint: "8 GB+ RAM · Richer depth", tag: "Higher Quality", ollama_cmd: "ollama pull qwen2.5:3b", approx_bytes: 1930000000, url: "https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf?download=true" },
+    ];
+    const fmtMb = (b) => b >= 1000000000 ? (b / 1000000000).toFixed(2) + " GB" : Math.round(b / 1000000) + " MB";
+    const native = window.AndroidModels && typeof window.AndroidModels.getStateJson === "function" ? window.AndroidModels : null;
+    let pollTimer = null;
+
+    async function copyCmd(text) {
+      if (native && native.copyText(text)) { toast("Copied: " + text); return; }
+      try { await navigator.clipboard.writeText(text); toast("Copied: " + text); }
+      catch (_) { toast("Copy manually: " + text); }
+    }
+
+    function render() {
+      let state = { models: FALLBACK_CATALOG, saved_count: 0, saved_bytes: 0, engine_bundled: false, engine_running: false, download_state: "idle", active_id: "", downloaded_bytes: 0, total_bytes: 0, last_error: "" };
+      if (native) {
+        try { state = JSON.parse(native.getStateJson()); } catch (_) {}
+      }
+      if (state.total_ram_mb) {
+        const gb = (state.total_ram_mb / 1024).toFixed(1);
+        const rec = (state.models || []).find((m) => m.recommended);
+        ramPill.textContent = `${gb} GB RAM` + (rec ? ` · Best: ${rec.name.replace(" Instruct", "")}` : "");
+      } else {
+        ramPill.textContent = "Mobile / Low-RAM GGUF";
+      }
+
+      const savedModels = (state.models || []).filter((m) => m.downloaded);
+      const savedCount = state.saved_count != null ? state.saved_count : savedModels.length;
+      if (summaryEl) {
+        if (savedCount > 0 && !state.engine_bundled) {
+          summaryEl.hidden = false;
+          summaryEl.className = "mm-summary warn";
+          summaryEl.replaceChildren(
+            el("span", { text: `✓ Detected ${savedCount} GGUF model(s) saved on phone (${fmtMb(state.saved_bytes || savedModels.reduce((a, m) => a + (m.size_bytes || 0), 0))}). Ollama Detect (:11434) won't list these files because this lightweight APK doesn't bundle libllama-server.so yet — use Termux Ollama or Free Groq above to chat right now.` }),
+            el("button", {
+              type: "button",
+              class: "btn small primary",
+              text: "Switch to Free Cloud / Groq ↑",
+              onclick: () => {
+                if ($("provCompat")) $("provCompat").click();
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              },
+            })
+          );
+        } else if (savedCount > 0 && state.engine_bundled) {
+          summaryEl.hidden = false;
+          const es = state.engine_state || (state.engine_running ? "ready" : "stopped");
+          summaryEl.className = es === "error" ? "mm-summary warn" : "mm-summary";
+          if (es === "starting") {
+            summaryEl.textContent = `⏳ Starting offline engine on 127.0.0.1:8080… (auto-wiring all 4 roles)`;
+          } else if (es === "ready") {
+            summaryEl.textContent = state.engine_error
+              ? `✓ Offline engine running on 127.0.0.1:8080/v1 · ${state.engine_error}`
+              : `✓ Offline engine online (${state.running_model_id || "local GGUF"}) — all 4 roles wired automatically. Zero internet needed!`;
+          } else if (es === "error") {
+            summaryEl.textContent = `⚠ Offline engine error: ${state.engine_error || "failed to start"}`;
+          } else {
+            summaryEl.textContent = `✓ Detected ${savedCount} GGUF model(s) ready to run offline right inside OpenAmika. Tap Run On-Device below — auto-starts every launch!`;
+          }
+        } else {
+          summaryEl.hidden = true;
+        }
+      }
+
+      if (!native) {
+        engineNote.textContent = "Direct in-app GGUF downloads run inside the OpenAmika Android APK. On desktop, grab a GGUF file or copy the Ollama pull command.";
+      } else if (state.engine_bundled) {
+        const es = state.engine_state || (state.engine_running ? "ready" : "stopped");
+        engineNote.textContent = es === "starting"
+          ? "Loading GGUF model into memory (first load takes ~5–20s depending on model size)…"
+          : es === "ready"
+          ? "On-device GGUF engine running at 127.0.0.1:8080/v1 — works completely offline."
+          : "Tap Run On-Device on any saved model below to run 100% offline inside OpenAmika (no Termux needed).";
+      } else {
+        engineNote.textContent = "Tip: if you use Termux Ollama, tap Copy Ollama Cmd and run it in Termux — then tap Ollama → Detect models above.";
+      }
+
+      const cards = (state.models || FALLBACK_CATALOG).map((m) => {
+        const isActiveDl = state.download_state === "downloading" && state.active_id === m.id;
+        const pct = isActiveDl && state.total_bytes > 0 ? Math.min(100, Math.round((state.downloaded_bytes / state.total_bytes) * 100)) : 0;
+        const actions = [];
+        if (native) {
+          if (isActiveDl) {
+            actions.push(el("button", { type: "button", class: "btn small danger", text: "Cancel", onclick: () => { native.cancelDownload(); setTimeout(render, 200); } }));
+          } else if (m.downloaded) {
+            if (state.engine_bundled) {
+              const isRun = state.engine_running && state.running_model_id === m.id;
+              const isStarting = isRun && state.engine_state === "starting";
+              actions.push(el("button", {
+                type: "button",
+                class: isRun ? "btn small danger" : "btn small primary",
+                text: isStarting ? "Starting… (Stop)" : (isRun ? "Stop Engine" : "Run On-Device"),
+                onclick: async () => {
+                  if (isRun) { native.stopLocalEngine(); render(); return; }
+                  const res = native.startLocalEngine(m.id);
+                  if (res !== "OK") { toast(res, true); return; }
+                  toast("Starting " + m.name + " offline on 127.0.0.1:8080…");
+                  ensurePolling();
+                  render();
+                },
+              }));
+            }
+            actions.push(el("button", {
+              type: "button",
+              class: "btn small danger",
+              text: "Delete",
+              onclick: () => { native.deleteModel(m.id); toast("Deleted " + m.name); render(); },
+            }));
+          } else {
+            actions.push(el("button", {
+              type: "button",
+              class: "btn small primary",
+              text: "Download GGUF (" + fmtMb(m.approx_bytes) + ")",
+              onclick: () => {
+                if (!native.startDownload(m.id)) { toast("Another download is already running.", true); return; }
+                toast("Downloading " + m.name + "…");
+                ensurePolling();
+                render();
+              },
+            }));
+          }
+        } else {
+          actions.push(el("a", { class: "btn small primary", href: m.url, target: "_blank", rel: "noopener", text: "Download GGUF (" + fmtMb(m.approx_bytes) + ")" }));
+        }
+        actions.push(el("button", { type: "button", class: "btn small", text: "Copy Ollama Cmd", onclick: () => copyCmd(m.ollama_cmd) }));
+
+        const children = [
+          el("div", { class: "mm-top" },
+            el("div", {},
+              el("div", { class: "mm-title", text: m.name }),
+              el("div", { class: "mm-meta", text: `${m.quant} · ${fmtMb(m.downloaded ? m.size_bytes : m.approx_bytes)} · ${m.ram_hint}` })),
+            el("span", { class: "tag", text: m.downloaded ? "Saved" : m.tag })),
+        ];
+        if (isActiveDl) {
+          children.push(
+            el("div", { class: "mm-progress" }, el("div", { class: "mm-bar", style: `width:${pct}%` })),
+            el("div", { class: "card-hint", text: `Downloading ${fmtMb(state.downloaded_bytes)} / ${fmtMb(state.total_bytes)} (${pct}%)` })
+          );
+        } else if (state.download_state === "error" && state.active_id === m.id && state.last_error) {
+          children.push(el("div", { class: "card-hint", style: "color:var(--err);", text: "Download failed: " + state.last_error }));
+        }
+        children.push(el("div", { class: "mm-actions" }, ...actions));
+        return el("div", { class: "mm-card" + (m.recommended ? " rec" : "") }, ...children);
+      });
+      grid.replaceChildren(...cards);
+
+      if (state.download_state === "downloading" || state.engine_state === "starting") {
+        window.__oaLastEngState = state.engine_state || "";
+        ensurePolling();
+      } else {
+        if (window.__oaLastEngState === "starting" && state.engine_state === "ready") {
+          toast("Offline model online & wired to all 4 roles!");
+          try { loadModels(); loadCompat(); health(); } catch (_) {}
+        }
+        window.__oaLastEngState = state.engine_state || "";
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+    }
+
+    function ensurePolling() {
+      if (!pollTimer && native) {
+        pollTimer = setInterval(render, 600);
+      }
+    }
+    render();
+  })();
 })();

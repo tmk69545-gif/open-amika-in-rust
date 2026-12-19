@@ -1756,7 +1756,7 @@ async fn proxy_control(
         let Ok(val) = resp.json::<Value>().await else {
             return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"The action's result is unconfirmed."}))).into_response();
         };
-        if matches!(status.as_u16(), 400 | 403 | 409 | 503) {
+        if matches!(status.as_u16(), 400 | 403 | 409 | 500 | 502 | 503 | 504) {
             let msg = val.get("error").and_then(Value::as_str).unwrap_or("Action was refused.");
             if let Some(code) = val.get("code").and_then(Value::as_str) {
                 return (status, Json(json!({"detail":{"code":code,"message":msg}}))).into_response();

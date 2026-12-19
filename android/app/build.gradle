@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.openamika.app'
+    compileSdk = 37
+    buildToolsVersion '37.0.0'
+
+    defaultConfig {
+        applicationId 'io.openamika.app'
+        minSdk 26
+        targetSdk 36
+        versionCode 124
+        versionName '1.1.5-offline'
+
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        debug {
+            debuggable true
+            minifyEnabled false
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    androidResources {
+        noCompress 'png', 'moc3', 'onnx'
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}
+
+dependencies {
+    // Optional bundled Sherpa-ONNX offline neural TTS (staged by CI into app/libs/sherpa-onnx.jar).
+    if (file('libs/sherpa-onnx.jar').exists()) {
+        implementation files('libs/sherpa-onnx.jar')
+        implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'
+    }
+}

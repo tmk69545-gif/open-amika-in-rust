@@ -357,3 +357,159 @@ html.pet .pet-bar .u-dbtn .u-i { width: 18px; height: 18px; }
   html.pet .pet-bar { gap: 4px; padding: 6px; }
   html.pet .pet-bar .u-dbtn { width: 32px; height: 32px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   PURE LIQUID GLASS — Use Page Stage, Floating Dock & Frosted Panels
+   Desktop pet (`html.pet`) stays 100% transparent.
+   ═══════════════════════════════════════════════════════════════════════════ */
+.use-page {
+  --u-bg: #08050d;
+  --u-surface: rgba(255, 255, 255, .055);
+  --u-surface-2: rgba(255, 255, 255, .09);
+  --u-glass: linear-gradient(155deg, rgba(255, 255, 255, .13) 0%, rgba(18, 12, 28, .48) 55%, rgba(255, 255, 255, .07) 100%);
+  --u-glass-line: rgba(255, 255, 255, .20);
+  --u-accent: #f2b7d5;
+  --u-accent-soft: rgba(242, 183, 213, .20);
+  --u-accent-ink: #1a0b1d;
+  --u-live: #ff7f9d;
+  --u-radius: 28px;
+  --u-stage-h: clamp(470px, calc(100vh - var(--nav-h) - 52px), 900px);
+  background: transparent;
+}
+html:has(body.use-page):not(.pet) { background: #08050d; }
+.use-page .oa-footer { background: rgba(8, 5, 13, .55); }
+
+.u-stage {
+  border-radius: 30px;
+  background: radial-gradient(ellipse 90% 70% at 50% 24%, rgba(120, 96, 170, .18), rgba(10, 7, 16, .92) 72%);
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 28px 70px -24px rgba(0, 0, 0, .78);
+}
+.u-glass {
+  background: linear-gradient(155deg, rgba(255, 255, 255, .14) 0%, rgba(18, 12, 28, .66) 55%, rgba(255, 255, 255, .08) 100%);
+  border: 1px solid var(--u-glass-line);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .30), inset 0 -1px 0 rgba(255, 255, 255, .05), 0 14px 34px -14px rgba(0, 0, 0, .62);
+}
+.u-status { padding: 6px 16px 6px 6px; }
+.u-status img { box-shadow: 0 0 0 1px rgba(255, 255, 255, .28), 0 4px 12px rgba(0, 0, 0, .4); }
+.u-ibtn { transition: background .2s var(--ease), transform .2s var(--ease); }
+.u-ibtn:active { transform: scale(.92); }
+.u-menu, .u-panel, .u-drawer { border-radius: 24px; }
+.u-opt { border-radius: 14px; transition: background .2s var(--ease); }
+
+.u-dock {
+  padding: 8px;
+  border-radius: 9999px;
+  background: linear-gradient(155deg, rgba(255, 255, 255, .15) 0%, rgba(16, 10, 26, .52) 60%, rgba(255, 255, 255, .08) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .34), inset 0 -1px 0 rgba(255, 255, 255, .05), 0 22px 54px -16px rgba(0, 0, 0, .78);
+}
+.u-dbtn {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, .05));
+  border: 1px solid rgba(255, 255, 255, .22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .28);
+  transition: transform .22s var(--ease), background .22s ease, box-shadow .25s ease;
+}
+.u-dbtn:active:not(:disabled) { transform: scale(.93); }
+.u-dbtn.u-power[aria-pressed="true"] {
+  background: linear-gradient(135deg, rgba(244, 178, 214, .88), rgba(196, 156, 255, .86));
+  color: #160a1c;
+  border-color: rgba(255, 255, 255, .55);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .72), 0 8px 26px -4px rgba(242, 183, 213, .62);
+}
+.u-dbtn.u-mic[aria-pressed="true"] {
+  background: linear-gradient(135deg, #ff99b0, #ff5f82);
+  color: #26050e;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .65), 0 8px 28px -4px rgba(255, 95, 130, .65);
+}
+.u-dock input[type="text"] {
+  background: rgba(8, 5, 14, .42);
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: inset 0 1px 5px rgba(0, 0, 0, .30);
+}
+.u-send {
+  background: linear-gradient(135deg, #f4b2d3, #c49cff);
+  color: #1a0b1d;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .68), 0 8px 22px -6px rgba(242, 183, 213, .58);
+  transition: transform .22s var(--ease), box-shadow .22s ease;
+}
+.u-send:active:not(:disabled) { transform: scale(.93); }
+.u-side {
+  border-radius: 28px;
+  background: linear-gradient(155deg, rgba(40, 28, 56, .74), rgba(16, 11, 24, .82));
+  border: 1px solid rgba(255, 255, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), 0 20px 48px -18px rgba(0, 0, 0, .66);
+  contain: layout style;
+}
+.u-tabs {
+  margin: 10px 10px 0;
+  padding: 5px;
+  border-bottom: 0;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .10);
+}
+.u-tab { border-radius: 9999px; transition: background .22s var(--ease), color .2s ease; }
+.u-tab[aria-selected="true"] {
+  background: linear-gradient(135deg, rgba(242, 183, 213, .30), rgba(186, 150, 255, .24));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .32);
+}
+.u-log .chat-line {
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, .12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16);
+}
+.u-log .chat-line.you { background: rgba(255, 255, 255, .09); border-bottom-right-radius: 6px; }
+.u-log .chat-line.her {
+  background: linear-gradient(145deg, rgba(242, 183, 213, .22), rgba(176, 140, 255, .15));
+  border-color: rgba(242, 183, 213, .28);
+  border-bottom-left-radius: 6px;
+}
+.u-side select, .u-side input[type="text"], .u-panel select {
+  border-radius: 14px;
+  background: rgba(8, 5, 14, .44);
+  border: 1px solid rgba(255, 255, 255, .16);
+}
+.u-switch input:checked + i {
+  background: linear-gradient(135deg, #f2b7d5, #b99cff);
+  box-shadow: 0 0 14px rgba(242, 183, 213, .5);
+}
+.u-switch input:checked + i::after { background: #fff; }
+@media (max-width: 600px) {
+  .u-main { padding: 10px 8px 36px; gap: 12px; }
+  .u-stage { border-radius: 26px; height: min(74vh, 660px); }
+  .u-dock { border-radius: 28px; padding: 9px; gap: 7px; }
+}
+
+/* ── Unified Setup Banner on /use (replaces duplicate blocking modal wizard) ── */
+.setup-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  flex-wrap: wrap;
+  padding: 11px 14px 11px 16px;
+  margin-bottom: 12px;
+  border-radius: 20px;
+  background: linear-gradient(155deg, rgba(242, 183, 213, .14), rgba(20, 14, 30, .82));
+  border: 1px solid rgba(242, 183, 213, .34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .24), 0 10px 24px -14px rgba(0, 0, 0, .65);
+}
+.setup-banner-text {
+  font-size: 13px;
+  color: var(--pearl);
+  line-height: 1.35;
+  flex: 1 1 200px;
+}
+.setup-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+@media (max-width: 600px) {
+  .setup-banner { margin-bottom: 2px; border-radius: 18px; padding: 10px 12px; }
+  .setup-banner-actions { width: 100%; }
+  .setup-banner-actions .btn { flex: 1; justify-content: center; text-align: center; }
+}

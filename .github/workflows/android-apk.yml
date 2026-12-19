@@ -1,0 +1,208 @@
+name: Build Android Offline APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - 'ui/**'
+      - 'rust/brain-rs/src/persona.rs'
+      - 'rust/speech-rs/src/server.rs'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LLAMA_CPP_TAG: b13518
+  SHERPA_TAG: v1.12.40
+  SHERPA_VER: 1.12.40
+  PIPER_VOICE_TAR: vits-piper-en_US-amy-medium-int8.tar.bz2
+
+jobs:
+  build-android-offline-apk:
+    name: OpenAmika Android ARM64 Offline APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-ndk
+            rust/target-android
+          key: android-apk-rust-${{ hashFiles('rust/*/Cargo.lock') }}
+          restore-keys: |
+            android-apk-rust-
+
+      - name: Locate Android NDK, SDK 37, & install cargo-ndk
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [[ -z "$NDK_DIR" ]] && [[ -d "$SDK/ndk" ]]; then
+            NDK_DIR=$(find "$SDK/ndk" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1 || true)
+          fi
+          if [[ -z "$NDK_DIR" || ! -d "$NDK_DIR" ]]; then
+            yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" >/dev/null
+            NDK_DIR="$SDK/ndk/27.2.12479018"
+          fi
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "platforms;android-37" "build-tools;37.0.0" || \
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" || true
+          ls -la "$SDK/platforms" "$SDK/build-tools"
+          command -v cargo-ndk >/dev/null 2>&1 || cargo install --locked cargo-ndk
+
+      - name: Build pure-Rust Android ARM64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset CFLAGS LDFLAGS
+          (cd rust/app && cargo ndk --platform 24 --target arm64-v8a build --release --target-dir ../target-android --bin openamika)
+          (cd rust/scripts-rs && cargo ndk --platform 24 --target arm64-v8a build --release --target-dir ../target-android --bin openamika-scripts)
+          JNI="android/app/src/main/jniLibs/arm64-v8a"
+          STRIP="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          mkdir -p "$JNI"
+          cp rust/target-android/aarch64-linux-android/release/openamika "$JNI/libopenamika.so"
+          cp rust/target-android/aarch64-linux-android/release/openamika-scripts "$JNI/libopenamika-scripts.so"
+          "$STRIP" "$JNI/libopenamika.so" "$JNI/libopenamika-scripts.so" || true
+          chmod 755 "$JNI/libopenamika.so" "$JNI/libopenamika-scripts.so"
+
+      - name: Download & stage official llama.cpp android-arm64 (libllama-server.so)
+        shell: bash
+        run: |
+          set -euo pipefail
+          JNI="android/app/src/main/jniLibs/arm64-v8a"
+          READELF="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          mkdir -p /tmp/llama-dl "$JNI"
+          curl -fsSL -o /tmp/llama-dl/llama.tar.gz \
+            "https://github.com/ggml-org/llama.cpp/releases/download/${LLAMA_CPP_TAG}/llama-${LLAMA_CPP_TAG}-bin-android-arm64.tar.gz"
+          tar -xzf /tmp/llama-dl/llama.tar.gz -C /tmp/llama-dl
+          SERVER=$(find /tmp/llama-dl -type f -name 'llama-server' | head -n 1)
+          if [[ -z "$SERVER" ]]; then
+            echo "ERROR: llama-server not found in archive" >&2
+            find /tmp/llama-dl -maxdepth 4
+            exit 1
+          fi
+          cp "$SERVER" "$JNI/libllama-server.so"
+          chmod 755 "$JNI/libllama-server.so"
+          # Stage companion shared libraries required by libllama-server.so.
+          while IFS= read -r -d '' lib; do
+            base=$(basename "$lib")
+            cp -L "$lib" "$JNI/$base"
+            chmod 755 "$JNI/$base"
+          done < <(find /tmp/llama-dl \( -type f -o -type l \) -name 'lib*.so*' -print0)
+          # Normalize any libfoo.so.1 style copies only if needed and keep SONAME clean.
+          echo "=== libllama-server.so NEEDED ==="
+          "$READELF" -d "$JNI/libllama-server.so" | grep NEEDED || true
+          echo "=== libllama-server.so LOAD alignment ==="
+          "$READELF" -l "$JNI/libllama-server.so" | grep -A1 LOAD | head -n 12 || true
+          if "$READELF" -d "$JNI/libllama-server.so" | grep -q "libc++_shared.so" && [[ ! -f "$JNI/libc++_shared.so" ]]; then
+            LIBCPP=$(find "$ANDROID_NDK_HOME" -path "*/aarch64-linux-android/libc++_shared.so" | head -n 1)
+            cp "$LIBCPP" "$JNI/libc++_shared.so"
+            chmod 755 "$JNI/libc++_shared.so"
+          fi
+          ls -lh "$JNI"
+
+      - name: Download & stage official Sherpa-ONNX v1.12.40 + Piper amy-medium-int8 offline TTS
+        shell: bash
+        run: |
+          set -euo pipefail
+          JNI="android/app/src/main/jniLibs/arm64-v8a"
+          LIBS="android/app/libs"
+          mkdir -p /tmp/sherpa-dl "$LIBS" "$JNI"
+          curl -fsSL -o /tmp/sherpa-dl/sherpa.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/${SHERPA_TAG}/sherpa-onnx-static-link-onnxruntime-${SHERPA_VER}.aar"
+          unzip -q -o /tmp/sherpa-dl/sherpa.aar -d /tmp/sherpa-dl/aar
+          cp /tmp/sherpa-dl/aar/classes.jar "$LIBS/sherpa-onnx.jar"
+          if [[ -d /tmp/sherpa-dl/aar/jni/arm64-v8a ]]; then
+            cp /tmp/sherpa-dl/aar/jni/arm64-v8a/*.so "$JNI/"
+            chmod 755 "$JNI/"*.so
+          fi
+          echo "=== Verify OfflineTts API signature ==="
+          javap -cp "$LIBS/sherpa-onnx.jar" com.k2fsa.sherpa.onnx.OfflineTts
+          javap -cp "$LIBS/sherpa-onnx.jar" com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
+          curl -fsSL -o /tmp/sherpa-dl/voice.tar.bz2 \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/${PIPER_VOICE_TAR}"
+          mkdir -p /tmp/sherpa-dl/voice
+          tar -xjf /tmp/sherpa-dl/voice.tar.bz2 -C /tmp/sherpa-dl/voice
+          echo "=== Extracted Piper voice layout ==="
+          find /tmp/sherpa-dl/voice -maxdepth 2
+          ls -lh "$LIBS" "$JNI"
+
+      - name: Stage clean OpenAmika assets (no avatar) + offline TTS voice model
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x android/prepare_assets.sh
+          ./android/prepare_assets.sh --no-avatar --assets-only
+          ASSETS="android/app/src/main/assets/openamika"
+          VOICE_SRC=$(find /tmp/sherpa-dl/voice -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          mkdir -p "$ASSETS/tts"
+          cp -r "$VOICE_SRC"/* "$ASSETS/tts/"
+          # Append every tts/ asset file cleanly to asset_manifest.txt (skip dotfiles).
+          while IFS= read -r -d '' abs; do
+            rel="${abs#"$ASSETS"/}"
+            printf '%s|%s\n' "$rel" "$rel" >> "$ASSETS/asset_manifest.txt"
+          done < <(find "$ASSETS/tts" -type f ! -name '.*' -print0 | sort -z)
+          echo "Total staged asset files: $(wc -l < "$ASSETS/asset_manifest.txt")"
+          ls -lh "$ASSETS/tts"
+
+      - name: Verify JS syntax
+        run: |
+          set -euo pipefail
+          for f in ui/*.js; do node --check "$f"; done
+
+      - name: Setup Gradle 9.4.1 & build APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+
+      - name: Assemble & verify offline APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Normalize compileSdk to whichever 37/36 platform sdkmanager installed.
+          if [[ -d "$ANDROID_HOME/platforms/android-37.0" || -d "$ANDROID_HOME/platforms/android-37" ]]; then
+            echo "Android 37 platform ready"
+          else
+            echo "Falling back to compileSdk 36"
+            sed -i 's/compileSdk = 37/compileSdk = 36/' android/app/build.gradle
+            sed -i "s/buildToolsVersion '37.0.0'/buildToolsVersion '36.0.0'/" android/app/build.gradle || true
+          fi
+          (cd android && gradle --no-daemon assembleDebug)
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          OUT="dist/OpenAmika-v1.1.5-arm64-v8a-offline.apk"
+          mkdir -p dist
+          cp "$APK" "$OUT"
+          BT=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)
+          "$BT/apksigner" verify "$OUT"
+          "$BT/zipalign" -c 4 "$OUT"
+          echo "=== Key APK contents ==="
+          unzip -l "$OUT" | grep -E "libopenamika\.so|libllama-server\.so|libsherpa-onnx-jni\.so|tts/.*\.onnx|OpenAmika_Free_GPU_Voice\.ipynb" || true
+          ls -lh "$OUT"
+          sha256sum "$OUT" | tee dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openamika-android-offline-apk
+          path: dist/*
+          retention-days: 14

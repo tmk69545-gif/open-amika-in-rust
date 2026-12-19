@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#14091a">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08050d">
 <title>OpenAmika · Setup</title>
 <link rel="stylesheet" href="/ui/openamika.css">
 </head>
@@ -11,12 +11,22 @@
 <main class="oa-main">
   <div class="oa-page-head rv" style="--d:0">
     <h1>Set <em>her</em> up</h1>
-    <p class="sub">All-in-one setup — connect free cloud APIs (Groq / Google Gemini / OpenRouter), Zero-GPU instant voice, local Ollama, webcam eyes, and personality.</p>
+    <p class="sub">Pick a section below — everything saves locally on your device.</p>
+  </div>
+
+  <div class="setup-tabs" id="setupTabs" role="tablist" aria-label="Setup sections">
+    <button type="button" class="setup-tab active" role="tab" data-stab="status">Status</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="brain">Brain</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="voice">Voice</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="vision">Vision</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="profile">Avatar</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="more">More</button>
+    <button type="button" class="setup-tab" role="tab" data-stab="all">All</button>
   </div>
 
   <!-- health -->
-  <div class="oa-eyebrow rv" style="--d:1"><span>System health &amp; readiness</span><i>状態</i></div>
-  <section class="tech-card rv" style="--d:2">
+  <div class="oa-eyebrow rv" data-stab-panel="status" style="--d:1"><span>System health &amp; readiness</span><i>状態</i></div>
+  <section class="tech-card rv" data-stab-panel="status" style="--d:2">
     <div id="healthRows"><div class="card-hint">Checking…</div></div>
     <div style="display:flex; gap:10px; margin-top:14px; align-items:center; flex-wrap:wrap;">
       <button class="btn small" id="healthRefresh">Re-check</button>
@@ -27,8 +37,8 @@
   </section>
 
   <!-- models -->
-  <div class="oa-eyebrow rv" style="--d:3"><span>Brain · Free Cloud &amp; Local models</span><i>頭脳</i></div>
-  <section class="tech-card rv" style="--d:4">
+  <div class="oa-eyebrow rv" data-stab-panel="brain" style="--d:3"><span>Brain · Free Cloud &amp; Local models</span><i>頭脳</i></div>
+  <section class="tech-card rv" data-stab-panel="brain" style="--d:4">
     <p class="card-hint" style="margin-bottom:6px">
       She thinks through four AI roles: <b>surface</b> answers fast, <b>deep</b> is her main reply,
       <b>reflection</b> coaches between turns, and <b>memory writer</b> remembers. Pick any <b>1</b> free cloud key (Groq / Gemini / OpenRouter) or run locally with Ollama.
@@ -91,7 +101,7 @@
         Click <b>Detect models</b>, pick a model, and click <b>Use this model</b> (Ollama runs slower on phone CPUs — for ~0.3s replies use Free Groq in <b>Free Cloud / OpenAI-compatible</b>!).
       </p>
     </div>
-    <div id="compatPanel" hidden>
+    <div id="compatPanel" class="stack-sm" hidden>
       <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; padding:10px 12px; border:1px solid rgba(255,255,255,.08); border-radius:10px; background:rgba(255,255,255,.025);">
         <span class="card-hint" style="margin:0;"><b>Free Presets:</b></span>
         <button type="button" class="btn small" id="presetGroqBtn">Use Groq (~0.3s · Free)</button>
@@ -102,7 +112,7 @@
       <div class="form-row" style="margin-bottom:8px;">
         <div class="field" style="flex:2"><label>Provider Base URL</label>
           <input type="text" id="compatUrl" placeholder="https://api.groq.com/openai/v1" autocomplete="off"></div>
-        <div class="field" style="flex:2"><label>API Key (<code>gsk_...</code>, <code>AIza...</code>, or leave empty to reuse saved key)</label>
+        <div class="field" style="flex:2"><label>API Key (<code>gsk_…</code>, <code>AIza…</code>, or blank to reuse)</label>
           <input type="password" id="compatKey" placeholder="Paste free API key (gsk_... or AIza...)" autocomplete="off"></div>
         <button class="btn small primary" id="compatDetect">Detect models</button>
         <span class="card-hint" id="compatStatus">checking…</span>
@@ -129,25 +139,40 @@
     </div>
   </section>
 
+  <!-- mobile-compatible local models -->
+  <div class="oa-eyebrow rv" data-stab-panel="brain" style="--d:4"><span>Mobile-Compatible Local Models · Offline GGUF</span><i>携帯</i></div>
+  <section class="tech-card rv" data-stab-panel="brain" id="mobileModelsCard" style="--d:4">
+    <div class="mm-head">
+      <p class="card-hint" style="margin:0; flex:1; min-width:220px;">
+        Download quantized <code>Q4_K_M</code> GGUF models sized for phones &amp; low-RAM systems (4–8+ GB RAM).
+        For instant ~0.3s replies on battery, keep <b>Free Groq</b> enabled above.
+      </p>
+      <span class="mm-pill" id="mmRamPill">Checking device RAM…</span>
+    </div>
+    <div class="mm-summary" id="mmSummary" hidden></div>
+    <p class="card-hint" id="mmEngineNote" style="margin:0 0 8px;"></p>
+    <div class="mm-grid" id="mmGrid"><div class="card-hint">Loading mobile model catalog…</div></div>
+  </section>
+
   <!-- voice -->
-  <div class="oa-eyebrow rv" style="--d:5"><span>Voice · Authentic Amika, OpenRouter Cloud &amp; Zero-GPU</span><i>声</i></div>
-  <section class="tech-card rv" style="--d:6">
+  <div class="oa-eyebrow rv" data-stab-panel="voice" style="--d:5"><span>Voice · Authentic Amika, OpenRouter Cloud &amp; Zero-GPU</span><i>声</i></div>
+  <section class="tech-card rv" data-stab-panel="voice" style="--d:6">
     <div style="padding:12px 14px; border:1px solid rgba(255,150,185,.28); border-radius:10px; background:rgba(255,150,185,.05); margin-bottom:14px;">
       <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
         <b>Priority 1 · Authentic <code>MekaHime_Amika</code> Anime Voice (Kaggle 30h/wk Free T4 x2 or Colab):</b>
-        Upload <a href="/api/guide/colab-notebook">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (turn on <i>Accelerator → GPU T4 x2</i> + <i>Internet → On</i> for 30 hrs/week free) or Colab, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below. Whenever reachable, she speaks in her real voice!
+        Upload <a href="/api/guide/colab-notebook" download="OpenAmika_Free_GPU_Voice.ipynb">OpenAmika_Free_GPU_Voice.ipynb</a> to <a href="https://www.kaggle.com/code" target="_blank" rel="noopener">kaggle.com/code</a> (turn on <i>Accelerator → GPU T4 x2</i> + <i>Internet → On</i> for 30 hrs/week free) or Colab, click <b>Run all</b>, and paste the printed <code>trycloudflare.com</code> URL below. Whenever reachable, she speaks in her real voice!
       </p>
       <div class="form-row">
         <div class="field" style="flex:3"><label>Local or Kaggle / Colab Authentic Amika TTS URL</label>
           <input type="text" id="ttsUrlInput" placeholder="http://127.0.0.1:8002 or https://your-tunnel.trycloudflare.com" autocomplete="off"></div>
         <button type="button" class="btn small primary" id="ttsUrlSaveBtn">Save &amp; Test Amika GPU</button>
         <button type="button" class="btn small" id="localTtsBtn" hidden>Start Local MekaHime_Amika (:8002)</button>
-        <a class="btn small" href="/api/guide/colab-notebook">Download Notebook</a>
+        <a class="btn small" href="/api/guide/colab-notebook" download="OpenAmika_Free_GPU_Voice.ipynb">Download Notebook</a>
         <span class="card-hint" id="ttsUrlSaveStatus">checking…</span>
       </div>
     </div>
 
-    <div style="padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025); margin-bottom:14px;">
+    <div class="stack-sm" style="padding:12px 14px; border:1px solid rgba(255,255,255,.1); border-radius:10px; background:rgba(255,255,255,.025); margin-bottom:14px;">
       <p class="card-hint" style="margin-top:0; margin-bottom:8px;">
         <b>Priority 2 · OpenRouter Cloud Natural Voice (<code>fish-audio/s3-pro:free</code> · $0 credit, 50 req/day):</b>
         Speaks cleanly through Live2D lip-sync whenever your Kaggle/Colab GPU notebook is offline — locked to a sweet, bright anime female voice + Amika de-heavy tone EQ (never uploads MekaHime files).
@@ -226,8 +251,8 @@
   </section>
 
   <!-- vision -->
-  <div class="oa-eyebrow rv" style="--d:7"><span>Vision · she can see</span><i>視界</i></div>
-  <section class="tech-card rv" style="--d:7">
+  <div class="oa-eyebrow rv" data-stab-panel="vision" style="--d:7"><span>Vision · she can see</span><i>視界</i></div>
+  <section class="tech-card rv" data-stab-panel="vision" style="--d:7">
     <div id="visionRows"><div class="card-hint">Checking…</div></div>
     <div style="border-top:1px solid rgba(255,255,255,.08); margin-top:12px; padding-top:12px;">
       <div class="form-row" style="margin-bottom:8px;">
@@ -271,8 +296,8 @@
   </section>
 
   <!-- avatar -->
-  <div class="oa-eyebrow rv" style="--d:8"><span>Body · Live2D</span><i>姿</i></div>
-  <section class="tech-card rv" style="--d:8">
+  <div class="oa-eyebrow rv" data-stab-panel="profile" style="--d:8"><span>Body · Live2D</span><i>姿</i></div>
+  <section class="tech-card rv" data-stab-panel="profile" style="--d:8">
     <div data-simple>
       <p class="card-hint" id="avSimpleList" style="margin-bottom:6px;">Checking installed models…</p>
       <p class="card-hint">Pick which model is on stage from the dropdown on the <a href="/use">Use page</a>.
@@ -305,12 +330,12 @@
   </section>
 
   <!-- you & amika -->
-  <div class="oa-eyebrow rv" style="--d:9"><span>You &amp; Amika</span><i>二人</i></div>
-  <section class="tech-card stack-sm rv" style="--d:9">
+  <div class="oa-eyebrow rv" data-stab-panel="profile" style="--d:9"><span>You &amp; Amika</span><i>二人</i></div>
+  <section class="tech-card stack-sm rv" data-stab-panel="profile" style="--d:9">
     <p class="card-hint" style="margin-bottom:12px">
       Who she lives with, and where. Her prompts say your name wherever <code>{user_name}</code> appears and your
       city wherever <code>{city}</code> does. The time zone is <b>her clock</b>: the time of day in her scenes, the
-      weekday, and the dates she remembers things by. The first-run wizard on the Use page fills these in too.
+      weekday, and the dates she remembers things by. Everything lives here in Setup — no repeated popup on the Use page.
     </p>
     <div class="oa-grid cols-4" style="margin-bottom:12px;">
       <div class="field"><label>What should Amika call you?</label><input type="text" id="pUser" maxlength="40" placeholder="your name" autocomplete="off"></div>
@@ -355,8 +380,8 @@
   </section>
 
   <!-- personality -->
-  <div class="oa-eyebrow rv" style="--d:9"><span>Personality</span><i>性格</i></div>
-  <section class="tech-card rv" style="--d:10">
+  <div class="oa-eyebrow rv" data-stab-panel="profile" style="--d:9"><span>Personality</span><i>性格</i></div>
+  <section class="tech-card rv" data-stab-panel="profile" style="--d:10">
     <p class="card-hint" style="margin-bottom:12px">
       Fill in the blanks — her story, her days, your relationship. Write <code>{user_name}</code> wherever she
       should say your name and <code>{city}</code> for your city; <code>{weekday}</code> fills in automatically.
@@ -397,8 +422,8 @@
   </section>
 
   <!-- text her: Discord / Telegram bots -->
-  <div class="oa-eyebrow rv" style="--d:10"><span>Text her · Discord &amp; Telegram</span><i>便り</i></div>
-  <section class="tech-card msg-card rv" style="--d:10" id="msgCard">
+  <div class="oa-eyebrow rv" data-stab-panel="more" style="--d:10"><span>Text her · Discord &amp; Telegram</span><i>便り</i></div>
+  <section class="tech-card msg-card rv" data-stab-panel="more" style="--d:10" id="msgCard">
     <p class="card-hint" id="msgIntro">Text her from your phone, words only. Make a bot, paste its token and your own user id, and she answers its DMs.</p>
     <p class="card-hint msg-error" id="msgAlert" role="status" hidden></p>
     <fieldset class="msg-fields" id="msgFields" disabled>
@@ -653,8 +678,8 @@
   </section>
 
   <!-- danger zone: wipe memory / reset everything -->
-  <div class="oa-eyebrow rv" style="--d:11"><span>Danger zone</span><i>危</i></div>
-  <section class="tech-card stack-sm rv" style="--d:11">
+  <div class="oa-eyebrow rv" data-stab-panel="more" style="--d:11"><span>Danger zone</span><i>危</i></div>
+  <section class="tech-card stack-sm rv" data-stab-panel="more" style="--d:11">
     <div class="oa-grid cols-2">
       <div>
         <h3>Wipe her memory</h3>
@@ -701,8 +726,8 @@
   </section>
 
   <!-- links -->
-  <div class="oa-eyebrow rv" style="--d:11"><span>Commands &amp; Reference</span><i>図</i></div>
-  <div class="oa-grid cols-2 rv" style="--d:12">
+  <div class="oa-eyebrow rv" data-stab-panel="more" style="--d:11"><span>Commands &amp; Reference</span><i>図</i></div>
+  <div class="oa-grid cols-2 rv" data-stab-panel="more" style="--d:12">
     <div class="tech-card">
       <h3 style="margin-top:0;">Easy Launch Commands (Pure Rust)</h3>
       <ul style="margin:8px 0 0 18px; padding:0; color:var(--muted); font-size:13px; line-height:1.6;">

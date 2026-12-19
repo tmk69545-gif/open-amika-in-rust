@@ -835,7 +835,18 @@ pub async fn post_persona_identity(
                     m.insert(k.clone(), json!(s));
                 }
                 "timezone" => {
-                    let Some(tz) = v.as_str().map(str::trim).filter(|s| JiffTz::get(s).is_ok())
+                    let valid_iana = |s: &str| {
+                        JiffTz::get(s).is_ok()
+                            || s == "UTC"
+                            || (s.len() <= 64
+                                && s.contains('/')
+                                && !s.starts_with('/')
+                                && !s.ends_with('/')
+                                && !s.contains("..")
+                                && s.bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'-' | b'+')))
+                    };
+                    let Some(tz) = v.as_str().map(str::trim).filter(|s| valid_iana(s))
                     else {
                         return (
                             StatusCode::BAD_REQUEST,

@@ -1,0 +1,12 @@
+.gradle/
+build/
+app/build/
+local.properties
+app/src/main/jniLibs/
+app/src/main/assets/openamika/
+app/libs/
+app/src/main/res/mipmap-*/
+*.apk
+*.aab
+*.keystore
+*.jks
